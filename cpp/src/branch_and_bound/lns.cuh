@@ -40,6 +40,7 @@ struct submip_stats_t {
 template <typename i_t, typename f_t>
 void solve_submip(heuristic_worker_t<i_t, f_t>* worker,
                   branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                  branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
                   const simplex::user_problem_t<i_t, f_t>& original_problem,
                   submip_stats_t& submip_stats,
                   f_t fixrate,
@@ -49,6 +50,7 @@ void solve_submip(heuristic_worker_t<i_t, f_t>* worker,
 template <typename i_t, typename f_t>
 void mutation(heuristic_worker_t<i_t, f_t>* worker,
               branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+              branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
               const simplex::user_problem_t<i_t, f_t>& original_problem,
               submip_stats_t& submip_stats,
               simplex::simplex_solver_settings_t<i_t, f_t> settings);
@@ -56,6 +58,7 @@ void mutation(heuristic_worker_t<i_t, f_t>* worker,
 template <typename i_t, typename f_t>
 void rins(heuristic_worker_t<i_t, f_t>* worker,
           branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+          branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
           const simplex::user_problem_t<i_t, f_t>& original_problem,
           submip_stats_t& submip_stats,
           simplex::simplex_solver_settings_t<i_t, f_t> submip_settings);
@@ -63,6 +66,7 @@ void rins(heuristic_worker_t<i_t, f_t>* worker,
 template <typename i_t, typename f_t>
 void rens(heuristic_worker_t<i_t, f_t>* worker,
           branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+          branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
           const simplex::user_problem_t<i_t, f_t>& original_problem,
           submip_stats_t& submip_stats,
           simplex::simplex_solver_settings_t<i_t, f_t> submip_settings);
