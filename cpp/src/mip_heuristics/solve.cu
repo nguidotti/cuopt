@@ -89,19 +89,15 @@ static void init_handler(const raft::handle_t* handle_ptr)
                                                                  handle_ptr->get_stream().get()));
 }
 
-template <typename f_t>
+template <typename i_t, typename f_t>
 static void invoke_solution_callbacks(
   const std::vector<internals::base_solution_callback_t*>& mip_callbacks,
-  bool strip_semi_continuous_auxiliaries,
-  int semi_continuous_original_num_variables,
+  const std::shared_ptr<const mip::semi_continuous_t<i_t, f_t>>& semi_continuous,
   f_t objective,
   std::vector<f_t>& assignment,
   f_t bound)
 {
-  if (strip_semi_continuous_auxiliaries) {
-    mip::strip_semi_continuous_auxiliaries_from_assignment(assignment,
-                                                           semi_continuous_original_num_variables);
-  }
+  if (semi_continuous) { semi_continuous->strip_auxiliaries(assignment); }
   std::vector<f_t> obj_vec   = {objective};
   std::vector<f_t> bound_vec = {bound};
   for (auto callback : mip_callbacks) {
@@ -139,18 +135,14 @@ mip_solution_t<i_t, f_t> run_mip_solver(
 {
   try {
     raft::common::nvtx::range fun_scope("run_mip");
+    const auto& semi_continuous =
+      mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous(settings);
     if (settings.get_mip_callbacks().size() > 0) {
       auto callback_num_variables = problem.original_problem_ptr->get_n_variables();
-      const bool has_semi_continuous_callback_translation =
-        mip_solver_settings_accessor<i_t, f_t>::has_semi_continuous_callback_translation(settings);
       if (problem.has_papilo_presolve_data()) {
         callback_num_variables = problem.get_papilo_original_num_variables();
       }
-      if (has_semi_continuous_callback_translation) {
-        callback_num_variables =
-          mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_original_num_variables(
-            settings);
-      }
+      if (semi_continuous) { callback_num_variables = semi_continuous->original_num_variables; }
       for (auto callback : settings.get_mip_callbacks()) {
         callback->template setup<f_t>(callback_num_variables);
       }
@@ -189,13 +181,7 @@ mip_solution_t<i_t, f_t> run_mip_solver(
                      temp_sol.assignment.size(),
                      temp_sol.handle_ptr->get_stream());
           solution.handle_ptr->sync_stream();
-          if (mip_solver_settings_accessor<i_t, f_t>::has_semi_continuous_callback_translation(
-                settings)) {
-            mip::strip_semi_continuous_auxiliaries_from_assignment(
-              user_assignment_vec,
-              mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_original_num_variables(
-                settings));
-          }
+          if (semi_continuous) { semi_continuous->strip_auxiliaries(user_assignment_vec); }
           get_sol_callback->get_solution(user_assignment_vec.data(),
                                          user_objective_vec.data(),
                                          user_bound_vec.data(),
@@ -292,48 +278,37 @@ mip_solution_t<i_t, f_t> run_mip_solver(
       const bool has_get_solution_callback = any_get_solution_callback(mip_callbacks);
       f_t no_bound = problem.presolve_data.objective_scaling_factor >= 0 ? (f_t)-1e20 : (f_t)1e20;
       const i_t papilo_num_original_vars = problem.get_papilo_original_num_variables();
-      auto incumbent_callback =
-        [presolver_ptr,
-         mip_callbacks,
-         has_get_solution_callback,
-         no_bound,
-         has_semi_continuous_callback_translation =
-           mip_solver_settings_accessor<i_t, f_t>::has_semi_continuous_callback_translation(
-             settings),
-         semi_continuous_original_num_variables =
-           mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_original_num_variables(
-             settings),
-         ctx_ptr = &solver.context,
-         papilo_num_original_vars,
-         &papilo_callback_mutex,
-         &papilo_best_solver_obj,
-         &timer](f_t solver_obj,
-                 f_t user_obj,
-                 const std::vector<f_t>& assignment,
-                 const char* heuristic_name) {
-          std::lock_guard<std::mutex> lock(papilo_callback_mutex);
-          if (solver_obj >= papilo_best_solver_obj) { return; }
-          papilo_best_solver_obj = solver_obj;
-          auto& incumbents       = ctx_ptr->papilo_model_incumbents;
-          if (incumbents.size() == max_early_incumbents) { incumbents.pop_front(); }
-          incumbents.push_back({user_obj, assignment});
-          CUOPT_LOG_INFO(
-            "New solution from early primal heuristics (%s). Objective %+.6e. Time %.3f",
-            heuristic_name,
-            user_obj,
-            timer.elapsed_time());
-          if (!has_get_solution_callback) { return; }
+      auto incumbent_callback            = [presolver_ptr,
+                                 mip_callbacks,
+                                 has_get_solution_callback,
+                                 no_bound,
+                                 semi_continuous,
+                                 ctx_ptr = &solver.context,
+                                 papilo_num_original_vars,
+                                 &papilo_callback_mutex,
+                                 &papilo_best_solver_obj,
+                                 &timer](f_t solver_obj,
+                                         f_t user_obj,
+                                         const std::vector<f_t>& assignment,
+                                         const char* heuristic_name) {
+        std::lock_guard<std::mutex> lock(papilo_callback_mutex);
+        if (solver_obj >= papilo_best_solver_obj) { return; }
+        papilo_best_solver_obj = solver_obj;
+        auto& incumbents       = ctx_ptr->papilo_model_incumbents;
+        if (incumbents.size() == max_early_incumbents) { incumbents.pop_front(); }
+        incumbents.push_back({user_obj, assignment});
+        CUOPT_LOG_INFO("New solution from early primal heuristics (%s). Objective %+.6e. Time %.3f",
+                       heuristic_name,
+                       user_obj,
+                       timer.elapsed_time());
+        if (!has_get_solution_callback) { return; }
 
-          std::vector<f_t> user_assignment;
-          presolver_ptr->uncrush_primal_solution(assignment, user_assignment);
-          cuopt_assert(user_assignment.size() == (size_t)papilo_num_original_vars, "Size mismatch");
-          invoke_solution_callbacks(mip_callbacks,
-                                    has_semi_continuous_callback_translation,
-                                    semi_continuous_original_num_variables,
-                                    user_obj,
-                                    user_assignment,
-                                    no_bound);
-        };
+        std::vector<f_t> user_assignment;
+        presolver_ptr->uncrush_primal_solution(assignment, user_assignment);
+        cuopt_assert(user_assignment.size() == (size_t)papilo_num_original_vars, "Size mismatch");
+        invoke_solution_callbacks(
+          mip_callbacks, semi_continuous, user_obj, user_assignment, no_bound);
+      };
       const int structural_cpu_budget = mip::presolve_early_worker_budget(
         omp_get_num_threads(), CUOPT_MIP_EARLY_CPUFJ_RESERVED_THREADS, 0, 1);
       if (mip::early_structural_has_capacity(omp_get_num_threads(), structural_cpu_budget, 0)) {
@@ -465,34 +440,11 @@ mip_solution_t<i_t, f_t> solve_mip_helper(
     auto timer = timer_t(time_limit);
 
     // Reformulate semi-continuous variables (x = 0 OR L <= x <= U) before Papilo presolve.
-    // Uses deterministic CPU bounds strengthening to derive tight upper bounds for SC vars with
-    // infinite UB.
-    // Track n_orig so that auxiliary binary variables added by reformulation can be stripped
-    // from the solution before returning it to the caller.
-    const i_t n_orig_before_sc         = op_problem.get_n_variables();
-    const auto original_variable_names = op_problem.get_variable_names();
-    std::vector<uint8_t> sc_used_fallback_big_m;
-    std::vector<i_t> semi_continuous_binary_to_original_indices;
-    const bool has_semi_continuous = mip::reformulate_semi_continuous(
-      op_problem, settings, &sc_used_fallback_big_m, &semi_continuous_binary_to_original_indices);
-    if (has_semi_continuous && !settings.initial_solutions.empty()) {
-      mip::expand_initial_solutions_for_semi_continuous(settings,
-                                                        semi_continuous_binary_to_original_indices,
-                                                        op_problem.get_handle_ptr()->get_stream());
-    }
-    if (has_semi_continuous) {
-      mip_solver_settings_accessor<i_t, f_t>::set_semi_continuous_callback_translation(
-        settings, n_orig_before_sc, semi_continuous_binary_to_original_indices);
-    }
+    const auto semi_continuous = mip::reformulate_semi_continuous(op_problem, settings);
 
     for (auto callback : settings.get_mip_callbacks()) {
       auto callback_num_variables = op_problem.get_n_variables();
-      if (mip_solver_settings_accessor<i_t, f_t>::has_semi_continuous_callback_translation(
-            settings)) {
-        callback_num_variables =
-          mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_original_num_variables(
-            settings);
-      }
+      if (semi_continuous) { callback_num_variables = semi_continuous->original_num_variables; }
       callback->template setup<f_t>(callback_num_variables);
     }
 
@@ -579,11 +531,7 @@ mip_solution_t<i_t, f_t> solve_mip_helper(
        objective_sense,
        has_get_solution_callback,
        mip_callbacks = settings.get_mip_callbacks(),
-       has_semi_continuous_callback_translation =
-         mip_solver_settings_accessor<i_t, f_t>::has_semi_continuous_callback_translation(settings),
-       semi_continuous_original_num_variables =
-         mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_original_num_variables(
-           settings),
+       semi_continuous,
        no_bound](
         f_t, f_t user_obj, const std::vector<f_t>& assignment, const char* heuristic_name) {
         std::lock_guard<std::mutex> lock(early_callback_mutex);
@@ -602,12 +550,8 @@ mip_solution_t<i_t, f_t> solve_mip_helper(
                        timer.elapsed_time());
         if (!has_get_solution_callback) { return; }
         auto user_assignment = assignment;
-        invoke_solution_callbacks(mip_callbacks,
-                                  has_semi_continuous_callback_translation,
-                                  semi_continuous_original_num_variables,
-                                  user_obj,
-                                  user_assignment,
-                                  no_bound);
+        invoke_solution_callbacks(
+          mip_callbacks, semi_continuous, user_obj, user_assignment, no_bound);
       };
 
     if (run_early_fj) {
@@ -945,47 +889,10 @@ mip_solution_t<i_t, f_t> solve_mip_helper(
       }
     }
 
-    // Strip auxiliary binary variables that were injected by SC reformulation.
-    // The caller only knows about the original n_orig_before_sc variables.
-    if (has_semi_continuous && sol.get_solution().size() > static_cast<size_t>(n_orig_before_sc)) {
-      sol.get_solution().resize(n_orig_before_sc, op_problem.get_handle_ptr()->get_stream());
-    }
-
-    if (has_semi_continuous &&
-        (sol.get_termination_status() == mip_termination_status_t::FeasibleFound ||
-         sol.get_termination_status() == mip_termination_status_t::Optimal)) {
-      auto host_solution =
-        cuopt::host_copy(sol.get_solution(), op_problem.get_handle_ptr()->get_stream());
-      const f_t active_tol          = settings.tolerances.integrality_tolerance;
-      i_t num_active_fallback_big_m = 0;
-      std::string active_fallback_big_m_var_name;
-      for (i_t i = 0; i < static_cast<i_t>(sc_used_fallback_big_m.size()); ++i) {
-        if (!sc_used_fallback_big_m[i]) { continue; }
-        if (host_solution[i] >= settings.semi_continuous_big_m - active_tol) {
-          ++num_active_fallback_big_m;
-          if (active_fallback_big_m_var_name.empty()) {
-            if (i < static_cast<i_t>(original_variable_names.size()) &&
-                !original_variable_names[i].empty()) {
-              active_fallback_big_m_var_name = original_variable_names[i];
-            } else {
-              active_fallback_big_m_var_name = "X" + std::to_string(i);
-            }
-          }
-        }
-      }
-      if (num_active_fallback_big_m > 0) {
-        std::ostringstream error_msg;
-        error_msg << "Semi-continuous variable " << active_fallback_big_m_var_name
-                  << " is at upper bound coming from big-M " << settings.semi_continuous_big_m
-                  << "; results may depend on artificial upper bound";
-        if (num_active_fallback_big_m > 1) {
-          error_msg << " " << (num_active_fallback_big_m - 1)
-                    << " additional semi-continuous variables are also at fallback big-M";
-        }
-        return mip_solution_t<i_t, f_t>{
-          cuopt::logic_error(error_msg.str(), cuopt::error_type_t::RuntimeError),
-          op_problem.get_handle_ptr()->get_stream()};
-      }
+    if (semi_continuous) {
+      auto error =
+        semi_continuous->postprocess(sol, settings, op_problem.get_handle_ptr()->get_stream());
+      if (error) { return std::move(*error); }
     }
 
     sol.log_detailed_summary();

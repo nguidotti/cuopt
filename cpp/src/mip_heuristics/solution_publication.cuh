@@ -142,13 +142,9 @@ class solution_publication_t {
       problem_ptr->papilo_uncrush_assignment(d_assignment, stream);
     }
     auto user_assignment = cuopt::host_copy(d_assignment, stream);
-    if (mip_solver_settings_accessor<i_t, f_t>::has_semi_continuous_callback_translation(
-          settings_)) {
-      strip_semi_continuous_auxiliaries_from_assignment(
-        user_assignment,
-        mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_original_num_variables(
-          settings_));
-    }
+    const auto& semi_continuous =
+      mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous(settings_);
+    if (semi_continuous) { semi_continuous->strip_auxiliaries(user_assignment); }
     return user_assignment;
   }
 

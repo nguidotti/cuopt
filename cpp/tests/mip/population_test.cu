@@ -338,11 +338,7 @@ End
   auto op_problem = mps_data_model_to_optimization_problem(&handle, model);
   auto settings   = mip_solver_settings_t<int, double>{};
   if (semi_continuous) {
-    std::vector<int> binary_to_original;
-    ASSERT_TRUE(
-      mip::reformulate_semi_continuous(op_problem, settings, nullptr, &binary_to_original));
-    mip_solver_settings_accessor<int, double>::set_semi_continuous_callback_translation(
-      settings, model.get_n_variables(), binary_to_original);
+    ASSERT_NE(mip::reformulate_semi_continuous(op_problem, settings), nullptr);
   }
 
   mip::third_party_presolve_t<int, double> presolver;

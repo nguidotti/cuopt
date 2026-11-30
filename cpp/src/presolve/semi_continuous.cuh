@@ -9,9 +9,45 @@
 
 #include <cuda/stream>
 #include <cuopt/mathematical_optimization/mip/solver_settings.hpp>
+#include <cuopt/mathematical_optimization/mip/solver_solution.hpp>
 #include <cuopt/mathematical_optimization/optimization_problem.hpp>
 
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
 namespace cuopt::mathematical_optimization::mip {
+
+/**
+ * @brief Record of a semi-continuous reformulation, used to translate assignments between the
+ * original space (as seen by the user and the callbacks) and the reformulated space (original
+ * variables followed by the appended auxiliary binaries).
+ */
+template <typename i_t, typename f_t>
+struct semi_continuous_t {
+  // Appends the auxiliary binaries implied by an original-space assignment.
+  void append_auxiliaries(std::vector<f_t>& assignment,
+                          typename mip_solver_settings_t<i_t, f_t>::tolerances_t tolerances) const;
+
+  // Drops the auxiliary binaries from a reformulated-space assignment.
+  void strip_auxiliaries(std::vector<f_t>& assignment) const;
+
+  // Drops the auxiliary binaries from sol. Returns an error solution when a feasible solution
+  // has a semi-continuous variable at the fallback big-M upper bound.
+  std::optional<mip_solution_t<i_t, f_t>> postprocess(
+    mip_solution_t<i_t, f_t>& sol,
+    const mip_solver_settings_t<i_t, f_t>& settings,
+    cuda::stream_ref stream) const;
+
+  i_t original_num_variables{0};
+  std::vector<std::string> original_variable_names;
+  // Entry i is 1 when original variable i uses settings.semi_continuous_big_m as its upper bound.
+  std::vector<uint8_t> used_fallback_big_m;
+  // Entry k is the semi-continuous variable that produced appended binary k.
+  std::vector<i_t> binary_to_original;
+};
 
 /**
  * @brief Reformulate semi-continuous variables in-place inside the MIP solver.
@@ -28,44 +64,15 @@ namespace cuopt::mathematical_optimization::mip {
  * bounds for SC variables that have infinite original upper bounds. If strengthening cannot
  * derive a finite bound, settings.semi_continuous_big_m is used as a fallback.
  *
+ * The initial solutions in settings are expanded with the auxiliary binaries, and the returned
+ * record is stored in settings for the solution callbacks.
+ *
  * This must be called before problem_t construction and Papilo presolve.
  *
- * @tparam i_t  Integer index type
- * @tparam f_t  Floating-point value type
- * @param[in,out] op_problem  The optimization problem (modified in-place)
- * @param[in]     settings    MIP solver settings (provides semi_continuous_big_m and tolerances)
- * @param[out]    used_fallback_big_m Per-original-variable flags. Entry i is set to 1
- *                                    when variable i uses settings.semi_continuous_big_m as a
- * fallback upper bound during reformulation. Used to reject the final solution if its upper bound
- * lands on big-m within integrality tolerance.
- * @param[out]    semi_continuous_binary_to_original_indices Optional mapping for appended
- *                                    auxiliary
- *                                    binaries. Entry k stores the original semi-continuous
- *                                    variable index that produced appended binary k, in append
- *                                    order.
- * @returns true if any semi-continuous variables were found and reformulated.
+ * @returns the reformulation record, or nullptr if there were no semi-continuous variables.
  */
 template <typename i_t, typename f_t>
-bool reformulate_semi_continuous(
-  optimization_problem_t<i_t, f_t>& op_problem,
-  const mip_solver_settings_t<i_t, f_t>& settings,
-  std::vector<uint8_t>* used_fallback_big_m,
-  std::vector<i_t>* semi_continuous_binary_to_original_indices = nullptr);
-
-template <typename i_t, typename f_t>
-void expand_initial_solutions_for_semi_continuous(
-  mip_solver_settings_t<i_t, f_t>& settings,
-  const std::vector<i_t>& semi_continuous_binary_to_original_indices,
-  cuda::stream_ref stream);
-
-template <typename i_t, typename f_t>
-void append_semi_continuous_auxiliaries_to_assignment(
-  std::vector<f_t>& assignment,
-  const std::vector<i_t>& semi_continuous_binary_to_original_indices,
-  typename mip_solver_settings_t<i_t, f_t>::tolerances_t tolerances);
-
-template <typename i_t, typename f_t>
-void strip_semi_continuous_auxiliaries_from_assignment(std::vector<f_t>& assignment,
-                                                       i_t original_num_variables);
+std::shared_ptr<const semi_continuous_t<i_t, f_t>> reformulate_semi_continuous(
+  optimization_problem_t<i_t, f_t>& op_problem, mip_solver_settings_t<i_t, f_t>& settings);
 
 }  // namespace cuopt::mathematical_optimization::mip

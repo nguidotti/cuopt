@@ -7,7 +7,7 @@
 
 #pragma once
 
-#include <optional>
+#include <memory>
 #include <vector>
 
 #include <cuopt/mathematical_optimization/constants.h>
@@ -62,6 +62,11 @@ class mip_solver_settings_t;
 
 template <typename i_t, typename f_t>
 struct mip_solver_settings_accessor;
+
+namespace mip {
+template <typename i_t, typename f_t>
+struct semi_continuous_t;
+}  // namespace mip
 
 template <typename i_t, typename f_t>
 class mip_solver_settings_t {
@@ -195,8 +200,7 @@ class mip_solver_settings_t {
 
  private:
   std::vector<internals::base_solution_callback_t*> mip_callbacks_;
-  std::optional<i_t> semi_continuous_original_num_variables_;
-  std::vector<i_t> semi_continuous_binary_to_original_indices_;
+  std::shared_ptr<const mip::semi_continuous_t<i_t, f_t>> semi_continuous_;
 
   friend class solver_settings_t<i_t, f_t>;
   friend struct mip_solver_settings_accessor<i_t, f_t>;
@@ -209,30 +213,18 @@ struct mip_solver_settings_accessor {
     settings.mip_callbacks_.clear();
   }
 
-  static void set_semi_continuous_callback_translation(mip_solver_settings_t<i_t, f_t>& settings,
-                                                       i_t original_num_variables,
-                                                       std::vector<i_t> binary_to_original_indices)
+  static void set_semi_continuous(
+    mip_solver_settings_t<i_t, f_t>& settings,
+    std::shared_ptr<const mip::semi_continuous_t<i_t, f_t>> semi_continuous)
   {
-    settings.semi_continuous_original_num_variables_     = original_num_variables;
-    settings.semi_continuous_binary_to_original_indices_ = std::move(binary_to_original_indices);
+    settings.semi_continuous_ = std::move(semi_continuous);
   }
 
-  static bool has_semi_continuous_callback_translation(
+  // Null unless semi-continuous variables were reformulated.
+  static const std::shared_ptr<const mip::semi_continuous_t<i_t, f_t>>& get_semi_continuous(
     const mip_solver_settings_t<i_t, f_t>& settings)
   {
-    return settings.semi_continuous_original_num_variables_.has_value();
-  }
-
-  static i_t get_semi_continuous_original_num_variables(
-    const mip_solver_settings_t<i_t, f_t>& settings)
-  {
-    return settings.semi_continuous_original_num_variables_.value_or(0);
-  }
-
-  static const std::vector<i_t>& get_semi_continuous_binary_to_original_indices(
-    const mip_solver_settings_t<i_t, f_t>& settings)
-  {
-    return settings.semi_continuous_binary_to_original_indices_;
+    return settings.semi_continuous_;
   }
 };
 

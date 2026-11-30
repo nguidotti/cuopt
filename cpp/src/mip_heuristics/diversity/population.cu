@@ -329,14 +329,9 @@ void population_t<i_t, f_t>::run_solution_callbacks(solution_t<i_t, f_t>& sol)
       auto callback_num_variables = problem_ptr->original_problem_ptr->get_n_variables();
       const bool has_papilo       = problem_ptr->has_papilo_presolve_data();
       if (has_papilo) { callback_num_variables = problem_ptr->get_papilo_original_num_variables(); }
-      const bool has_semi_continuous_callback_translation =
-        mip_solver_settings_accessor<i_t, f_t>::has_semi_continuous_callback_translation(
-          context.settings);
-      if (has_semi_continuous_callback_translation) {
-        callback_num_variables =
-          mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_original_num_variables(
-            context.settings);
-      }
+      const auto& semi_continuous =
+        mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous(context.settings);
+      if (semi_continuous) { callback_num_variables = semi_continuous->original_num_variables; }
       rmm::device_uvector<f_t> incumbent_assignment(callback_num_variables,
                                                     sol.handle_ptr->get_stream());
       solution_t<i_t, f_t> outside_sol(sol);
@@ -355,12 +350,9 @@ void population_t<i_t, f_t>::run_solution_callbacks(solution_t<i_t, f_t>& sol)
       // An unchanged infinite objective means the callback did not provide a candidate.
       if (outside_sol_objective == inf) { continue; }
       d_outside_sol_objective.set_value_async(outside_sol_objective, sol.handle_ptr->get_stream());
-      if (has_semi_continuous_callback_translation) {
-        mip::append_semi_continuous_auxiliaries_to_assignment(
-          h_incumbent_assignment,
-          mip_solver_settings_accessor<i_t, f_t>::get_semi_continuous_binary_to_original_indices(
-            context.settings),
-          context.settings.get_tolerances());
+      if (semi_continuous) {
+        semi_continuous->append_auxiliaries(h_incumbent_assignment,
+                                            context.settings.get_tolerances());
       }
       if (has_papilo) {
         const auto* presolver = problem_ptr->presolve_data.papilo_presolve_ptr;

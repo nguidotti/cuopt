@@ -26,6 +26,10 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <sstream>
+#include <string>
 #include <vector>
 
 namespace cuopt::mathematical_optimization::mip {
@@ -111,12 +115,10 @@ std::vector<f_t> call_host_bounds_strengthening(const optimization_problem_t<i_t
 }  // namespace
 
 template <typename i_t, typename f_t>
-bool reformulate_semi_continuous(optimization_problem_t<i_t, f_t>& op_problem,
-                                 const mip_solver_settings_t<i_t, f_t>& settings,
-                                 std::vector<uint8_t>* used_fallback_big_m,
-                                 std::vector<i_t>* semi_continuous_binary_to_original_indices)
+std::shared_ptr<const semi_continuous_t<i_t, f_t>> reformulate_semi_continuous(
+  optimization_problem_t<i_t, f_t>& op_problem, mip_solver_settings_t<i_t, f_t>& settings)
 {
-  if (!op_problem.has_semi_continuous_variables()) { return false; }
+  if (!op_problem.has_semi_continuous_variables()) { return nullptr; }
 
   // 1. Identify semi-continuous variables
   auto var_types = op_problem.get_variable_types_host();
@@ -147,7 +149,7 @@ bool reformulate_semi_continuous(optimization_problem_t<i_t, f_t>& op_problem,
     }
   }
   if (normalized_zero_lb_sc) { op_problem.set_variable_types(var_types.data(), var_types.size()); }
-  if (sc_indices.empty()) { return false; }
+  if (sc_indices.empty()) { return nullptr; }
   if (normalized_large_sc_ub) {
     op_problem.set_variable_upper_bounds(var_ub.data(), var_ub.size());
   }
@@ -156,7 +158,11 @@ bool reformulate_semi_continuous(optimization_problem_t<i_t, f_t>& op_problem,
   const i_t n_sc         = static_cast<i_t>(sc_indices.size());
   const auto* handle_ptr = op_problem.get_handle_ptr();
   const f_t big_m        = settings.semi_continuous_big_m;
-  if (used_fallback_big_m != nullptr) { used_fallback_big_m->assign(n_orig, uint8_t{0}); }
+
+  auto semi_continuous                     = std::make_shared<semi_continuous_t<i_t, f_t>>();
+  semi_continuous->original_num_variables  = n_orig;
+  semi_continuous->original_variable_names = op_problem.get_variable_names();
+  semi_continuous->used_fallback_big_m.assign(n_orig, uint8_t{0});
 
   CUOPT_LOG_INFO("Reformulating %d semi-continuous variables before presolve", n_sc);
 
@@ -224,10 +230,7 @@ bool reformulate_semi_continuous(optimization_problem_t<i_t, f_t>& op_problem,
   var_lb.resize(n_orig + n_binary_needed, f_t(0));
   var_ub.resize(n_orig + n_binary_needed, f_t(1));
   obj_c.resize(n_orig + n_binary_needed, f_t(0));
-  if (semi_continuous_binary_to_original_indices != nullptr) {
-    semi_continuous_binary_to_original_indices->clear();
-    semi_continuous_binary_to_original_indices->reserve(n_binary_needed);
-  }
+  semi_continuous->binary_to_original.reserve(n_binary_needed);
 
   // 6. For each SC variable: derive U when needed, then either add binary + 2
   //    linking constraints or simply relax to continuous if 0 is already in
@@ -274,16 +277,14 @@ bool reformulate_semi_continuous(optimization_problem_t<i_t, f_t>& op_problem,
         "strengthening; using fallback mip_semi_continuous_big_m %.6g",
         idx,
         static_cast<double>(big_m));
-      if (used_fallback_big_m != nullptr) { (*used_fallback_big_m)[idx] = uint8_t{1}; }
+      semi_continuous->used_fallback_big_m[idx] = uint8_t{1};
     }
 
     CUOPT_LOG_DEBUG("Semi-continuous variable %d: L=%.6g, U=%.6g (after propagation)", idx, L, U);
 
     const i_t b_idx = n_orig + binary_count;
     ++binary_count;
-    if (semi_continuous_binary_to_original_indices != nullptr) {
-      semi_continuous_binary_to_original_indices->push_back(idx);
-    }
+    semi_continuous->binary_to_original.push_back(idx);
 
     // Convert SC var to the continuous interval [0, U].
     var_types[idx] = var_t::CONTINUOUS;
@@ -334,21 +335,37 @@ bool reformulate_semi_continuous(optimization_problem_t<i_t, f_t>& op_problem,
   if (!b_rhs.empty()) { op_problem.set_constraint_bounds(b_rhs.data(), new_n_cons); }
   if (!row_types_h.empty()) { op_problem.set_row_types(row_types_h.data(), new_n_cons); }
 
-  return true;
+  // 8. Expand the initial solutions with the auxiliary binaries.
+  if (!semi_continuous->binary_to_original.empty()) {
+    const auto stream = handle_ptr->get_stream();
+    for (auto& initial_solution : settings.initial_solutions) {
+      if (initial_solution == nullptr || initial_solution->is_empty()) { continue; }
+
+      auto expanded_initial = cuopt::host_copy(*initial_solution, stream);
+      semi_continuous->append_auxiliaries(expanded_initial, settings.get_tolerances());
+
+      initial_solution =
+        std::make_shared<rmm::device_uvector<f_t>>(expanded_initial.size(), stream);
+      raft::copy(
+        initial_solution->data(), expanded_initial.data(), expanded_initial.size(), stream);
+    }
+  }
+
+  mip_solver_settings_accessor<i_t, f_t>::set_semi_continuous(settings, semi_continuous);
+  return semi_continuous;
 }
 
 template <typename i_t, typename f_t>
-void append_semi_continuous_auxiliaries_to_assignment(
+void semi_continuous_t<i_t, f_t>::append_auxiliaries(
   std::vector<f_t>& assignment,
-  const std::vector<i_t>& semi_continuous_binary_to_original_indices,
-  typename mip_solver_settings_t<i_t, f_t>::tolerances_t tolerances)
+  typename mip_solver_settings_t<i_t, f_t>::tolerances_t tolerances) const
 {
-  if (semi_continuous_binary_to_original_indices.empty()) { return; }
+  if (binary_to_original.empty()) { return; }
 
   const auto original_size = static_cast<i_t>(assignment.size());
   const f_t active_tol = std::max(tolerances.absolute_tolerance, tolerances.integrality_tolerance);
-  assignment.reserve(assignment.size() + semi_continuous_binary_to_original_indices.size());
-  for (i_t idx : semi_continuous_binary_to_original_indices) {
+  assignment.reserve(assignment.size() + binary_to_original.size());
+  for (i_t idx : binary_to_original) {
     cuopt_expects(idx >= 0 && idx < original_size,
                   error_type_t::ValidationError,
                   "Semi-continuous callback solution references an invalid parent variable index "
@@ -359,8 +376,7 @@ void append_semi_continuous_auxiliaries_to_assignment(
 }
 
 template <typename i_t, typename f_t>
-void strip_semi_continuous_auxiliaries_from_assignment(std::vector<f_t>& assignment,
-                                                       i_t original_num_variables)
+void semi_continuous_t<i_t, f_t>::strip_auxiliaries(std::vector<f_t>& assignment) const
 {
   if (assignment.size() <= static_cast<size_t>(original_num_variables)) { return; }
   cuopt_expects(
@@ -372,50 +388,63 @@ void strip_semi_continuous_auxiliaries_from_assignment(std::vector<f_t>& assignm
 }
 
 template <typename i_t, typename f_t>
-void expand_initial_solutions_for_semi_continuous(
-  mip_solver_settings_t<i_t, f_t>& settings,
-  const std::vector<i_t>& semi_continuous_binary_to_original_indices,
-  cuda::stream_ref stream)
+std::optional<mip_solution_t<i_t, f_t>> semi_continuous_t<i_t, f_t>::postprocess(
+  mip_solution_t<i_t, f_t>& sol,
+  const mip_solver_settings_t<i_t, f_t>& settings,
+  cuda::stream_ref stream) const
 {
-  if (semi_continuous_binary_to_original_indices.empty()) { return; }
-
-  for (auto& initial_solution : settings.initial_solutions) {
-    if (initial_solution == nullptr || initial_solution->is_empty()) { continue; }
-
-    auto host_initial = cuopt::host_copy(*initial_solution, stream);
-    std::vector<f_t> expanded_initial(host_initial.begin(), host_initial.end());
-    append_semi_continuous_auxiliaries_to_assignment(
-      expanded_initial, semi_continuous_binary_to_original_indices, settings.get_tolerances());
-
-    initial_solution = std::make_shared<rmm::device_uvector<f_t>>(expanded_initial.size(), stream);
-    raft::copy(initial_solution->data(), expanded_initial.data(), expanded_initial.size(), stream);
+  // The caller only knows about the original variables.
+  if (sol.get_solution().size() > static_cast<size_t>(original_num_variables)) {
+    sol.get_solution().resize(original_num_variables, stream);
   }
+
+  if (sol.get_termination_status() != mip_termination_status_t::FeasibleFound &&
+      sol.get_termination_status() != mip_termination_status_t::Optimal) {
+    return std::nullopt;
+  }
+
+  auto host_solution            = cuopt::host_copy(sol.get_solution(), stream);
+  const f_t active_tol          = settings.tolerances.integrality_tolerance;
+  i_t num_active_fallback_big_m = 0;
+  std::string active_fallback_big_m_var_name;
+  for (i_t i = 0; i < static_cast<i_t>(used_fallback_big_m.size()); ++i) {
+    if (!used_fallback_big_m[i]) { continue; }
+    if (host_solution[i] >= settings.semi_continuous_big_m - active_tol) {
+      ++num_active_fallback_big_m;
+      if (active_fallback_big_m_var_name.empty()) {
+        if (i < static_cast<i_t>(original_variable_names.size()) &&
+            !original_variable_names[i].empty()) {
+          active_fallback_big_m_var_name = original_variable_names[i];
+        } else {
+          active_fallback_big_m_var_name = "X" + std::to_string(i);
+        }
+      }
+    }
+  }
+  if (num_active_fallback_big_m == 0) { return std::nullopt; }
+
+  std::ostringstream error_msg;
+  error_msg << "Semi-continuous variable " << active_fallback_big_m_var_name
+            << " is at upper bound coming from big-M " << settings.semi_continuous_big_m
+            << "; results may depend on artificial upper bound";
+  if (num_active_fallback_big_m > 1) {
+    error_msg << " " << (num_active_fallback_big_m - 1)
+              << " additional semi-continuous variables are also at fallback big-M";
+  }
+  return mip_solution_t<i_t, f_t>{
+    cuopt::logic_error(error_msg.str(), cuopt::error_type_t::RuntimeError), stream};
 }
 
 #if MIP_INSTANTIATE_FLOAT
-template bool reformulate_semi_continuous<int, float>(optimization_problem_t<int, float>&,
-                                                      const mip_solver_settings_t<int, float>&,
-                                                      std::vector<uint8_t>*,
-                                                      std::vector<int>*);
-template void append_semi_continuous_auxiliaries_to_assignment(
-  std::vector<float>&, const std::vector<int>&, mip_solver_settings_t<int, float>::tolerances_t);
-template void strip_semi_continuous_auxiliaries_from_assignment(std::vector<float>&, int);
-template void expand_initial_solutions_for_semi_continuous(mip_solver_settings_t<int, float>&,
-                                                           const std::vector<int>&,
-                                                           cuda::stream_ref);
+template struct semi_continuous_t<int, float>;
+template std::shared_ptr<const semi_continuous_t<int, float>> reformulate_semi_continuous(
+  optimization_problem_t<int, float>&, mip_solver_settings_t<int, float>&);
 #endif
 
 #if MIP_INSTANTIATE_DOUBLE
-template bool reformulate_semi_continuous<int, double>(optimization_problem_t<int, double>&,
-                                                       const mip_solver_settings_t<int, double>&,
-                                                       std::vector<uint8_t>*,
-                                                       std::vector<int>*);
-template void append_semi_continuous_auxiliaries_to_assignment(
-  std::vector<double>&, const std::vector<int>&, mip_solver_settings_t<int, double>::tolerances_t);
-template void strip_semi_continuous_auxiliaries_from_assignment(std::vector<double>&, int);
-template void expand_initial_solutions_for_semi_continuous(mip_solver_settings_t<int, double>&,
-                                                           const std::vector<int>&,
-                                                           cuda::stream_ref);
+template struct semi_continuous_t<int, double>;
+template std::shared_ptr<const semi_continuous_t<int, double>> reformulate_semi_continuous(
+  optimization_problem_t<int, double>&, mip_solver_settings_t<int, double>&);
 #endif
 
 }  // namespace cuopt::mathematical_optimization::mip
