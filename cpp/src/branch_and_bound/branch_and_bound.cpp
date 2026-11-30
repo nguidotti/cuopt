@@ -1786,7 +1786,7 @@ bool branch_and_bound_t<i_t, f_t>::launch_diving_worker(bfs_worker_t<i_t, f_t>* 
   if (!bfs_worker->is_diving_enabled()) return false;
 
   // Get an idle worker.
-  diving_worker_t<i_t, f_t>* diving_worker = diving_worker_pool_.pop_idle_worker();
+  heuristic_worker_t<i_t, f_t>* diving_worker = diving_worker_pool_.pop_idle_worker();
   if (diving_worker == nullptr) { return false; }
 
   bool success = bfs_worker->node_queue.diving_init(diving_worker->start_node,
@@ -1855,7 +1855,7 @@ bool branch_and_bound_t<i_t, f_t>::launch_submip_worker(const std::vector<f_t>& 
     return false;
   }
 
-  diving_worker_t<i_t, f_t>* worker = submip_worker_pool_.pop_idle_worker();
+  heuristic_worker_t<i_t, f_t>* worker = submip_worker_pool_.pop_idle_worker();
   if (!worker) return false;
 
   mutex_upper_.lock();
@@ -2030,7 +2030,7 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
     root_heuristics.stop_old_workers(cut_pass, 1);
 
     search_strategy_t strategy = use_rins ? search_strategy_t::RINS : search_strategy_t::RENS;
-    diving_worker_t<i_t, f_t>* worker =
+    heuristic_worker_t<i_t, f_t>* worker =
       current_heuristic->create_submip_worker(cut_pass,
                                               lp,
                                               settings_,
@@ -2104,7 +2104,7 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
 
   if (has_incumbent && settings_.mip_hyper_params.submip_mutation != 0) {
     root_heuristics.stop_old_workers(cut_pass, 1);
-    diving_worker_t<i_t, f_t>* worker =
+    heuristic_worker_t<i_t, f_t>* worker =
       current_heuristic->create_mutation_worker(cut_pass,
                                                 lp,
                                                 settings_,
@@ -2191,7 +2191,7 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
       root_heuristics.next_diving_type_ = j + 1 % diving_heuristics.size();
       search_strategy_t strategy        = diving_heuristics[j];
 
-      diving_worker_t<i_t, f_t>* worker = current_heuristic->create_diving_worker(
+      heuristic_worker_t<i_t, f_t>* worker = current_heuristic->create_diving_worker(
         cut_pass, lp, settings_, root_node, strategy, this, root_heuristics.seed_rng_);
       worker->domain_propagation.implied_bounds = &probing_implied_bound_;
       worker->domain_propagation.clique_table   = clique_table_.get();

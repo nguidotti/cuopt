@@ -36,6 +36,7 @@
 #include <cuopt/mathematical_optimization/pdlp/solver_settings.hpp>
 
 #include <branch_and_bound/diving_heuristics.hpp>
+#include <branch_and_bound/heuristic_worker.hpp>
 #include <branch_and_bound/lns.cuh>
 #include <branch_and_bound/root_heuristics.hpp>
 #include <presolve/third_party_presolve.hpp>
@@ -306,10 +307,10 @@ class branch_and_bound_t {
   bfs_worker_pool_t<i_t, f_t> bfs_worker_pool_;
 
   // Worker pool dedicated to diving
-  diving_worker_pool_t<i_t, f_t> diving_worker_pool_;
+  heuristic_worker_pool_t<i_t, f_t> diving_worker_pool_;
 
   // Worker pool dedicated to recursive RINS
-  diving_worker_pool_t<i_t, f_t> submip_worker_pool_;
+  heuristic_worker_pool_t<i_t, f_t> submip_worker_pool_;
   submip_manager_t<i_t, f_t> submip_manager_;
 
   // Global status of the solver.
@@ -425,7 +426,7 @@ class branch_and_bound_t {
     simplex::dual_status_t lp_status,
     simplex::logger_t& log);
 
-  friend void solve_submip<i_t, f_t>(diving_worker_t<i_t, f_t>* worker,
+  friend void solve_submip<i_t, f_t>(heuristic_worker_t<i_t, f_t>* worker,
                                      branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
                                      branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
                                      const simplex::user_problem_t<i_t, f_t>& original_problem,

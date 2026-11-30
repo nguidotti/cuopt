@@ -141,7 +141,7 @@ template <typename i_t, typename f_t>
 bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
               const simplex_solver_settings_t<i_t, f_t>& settings,
               f_t fixrate,
-              diving_worker_t<i_t, f_t>* worker,
+              heuristic_worker_t<i_t, f_t>* worker,
               branch_and_bound_stats_t<i_t, f_t>& stats,
               std::vector<i_t>& fractional,
               submip_fixrate_controller_t<i_t, f_t>& controller)
@@ -315,7 +315,7 @@ void submip_fixrate_controller_t<i_t, f_t>::update_stats(
 }
 
 template <typename i_t, typename f_t>
-void solve_submip(diving_worker_t<i_t, f_t>* worker,
+void solve_submip(heuristic_worker_t<i_t, f_t>* worker,
                   branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
                   branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
                   const user_problem_t<i_t, f_t>& original_problem,
@@ -628,7 +628,7 @@ void solve_submip(diving_worker_t<i_t, f_t>* worker,
 }
 
 template <typename i_t, typename f_t>
-void mutation(diving_worker_t<i_t, f_t>* worker,
+void mutation(heuristic_worker_t<i_t, f_t>* worker,
               branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
               branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
               const user_problem_t<i_t, f_t>& original_problem,
@@ -715,7 +715,7 @@ void mutation(diving_worker_t<i_t, f_t>* worker,
 }
 
 template <typename i_t, typename f_t>
-void rins(diving_worker_t<i_t, f_t>* worker,
+void rins(heuristic_worker_t<i_t, f_t>* worker,
           branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
           branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
           const user_problem_t<i_t, f_t>& original_problem,
@@ -919,7 +919,7 @@ void rins(diving_worker_t<i_t, f_t>* worker,
 }
 
 template <typename i_t, typename f_t>
-void rens(diving_worker_t<i_t, f_t>* worker,
+void rens(heuristic_worker_t<i_t, f_t>* worker,
           branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
           branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
           const user_problem_t<i_t, f_t>& original_problem,
@@ -1120,7 +1120,7 @@ void rens(diving_worker_t<i_t, f_t>* worker,
 
 #ifdef DUAL_SIMPLEX_INSTANTIATE_DOUBLE
 
-template void solve_submip(diving_worker_t<int, double>* worker,
+template void solve_submip(heuristic_worker_t<int, double>* worker,
                            branch_and_bound_stats_t<int, double>& bnb_stats,
                            branch_and_bound_stats_t<int, double>& heuristic_stats,
                            const user_problem_t<int, double>& original_problem,
@@ -1129,21 +1129,21 @@ template void solve_submip(diving_worker_t<int, double>* worker,
                            int64_t simplex_iter_used,
                            simplex_solver_settings_t<int, double> submip_settings);
 
-template void mutation(diving_worker_t<int, double>* worker,
+template void mutation(heuristic_worker_t<int, double>* worker,
                        branch_and_bound_stats_t<int, double>& bnb_stats,
                        branch_and_bound_stats_t<int, double>& heuristic_stats,
                        const user_problem_t<int, double>& original_problem,
                        submip_manager_t<int, double>& submip_manager,
                        simplex_solver_settings_t<int, double> submip_settings);
 
-template void rins(diving_worker_t<int, double>* worker,
+template void rins(heuristic_worker_t<int, double>* worker,
                    branch_and_bound_stats_t<int, double>& bnb_stats,
                    branch_and_bound_stats_t<int, double>& heuristic_stats,
                    const user_problem_t<int, double>& original_problem,
                    submip_manager_t<int, double>& submip_manager,
                    simplex_solver_settings_t<int, double> settings);
 
-template void rens(diving_worker_t<int, double>* worker,
+template void rens(heuristic_worker_t<int, double>* worker,
                    branch_and_bound_stats_t<int, double>& bnb_stats,
                    branch_and_bound_stats_t<int, double>& heuristic_stats,
                    const user_problem_t<int, double>& original_problem,
