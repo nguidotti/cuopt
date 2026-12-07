@@ -235,9 +235,6 @@ class bfs_worker_t : public branch_and_bound_worker_t<i_t, f_t> {
            seed_gen)
   {
     this->search_strategy = search_strategy_t::BEST_FIRST;
-    max_diving_workers    = 0;
-    active_diving_workers = 0;
-    next_heuristic        = worker_id;
   }
 
   void cleanup()
@@ -258,44 +255,8 @@ class bfs_worker_t : public branch_and_bound_worker_t<i_t, f_t> {
     return node_queue.steal_from(victim->node_queue, nodes_to_steal);
   }
 
-  void calculate_max_diving_workers(i_t num_bfs_workers, i_t total_diving_workers)
-  {
-    auto [start, end] =
-      calculate_index_range(this->worker_id, total_diving_workers, num_bfs_workers);
-    max_diving_workers = end - start;
-  }
-
-  // Calculate the number of diving workers that this worker can launch. And update the list
-  // with all active diving heuristics.
-  void update_diving_heuristic_list(const mip_hyper_params_t<i_t, f_t>& settings)
-  {
-    get_diving_heuristic_list(settings, diving_heuristics);
-  }
-
-  // Get the next diving heuristic from the list
-  search_strategy_t next_diving_heuristic()
-  {
-    assert(is_diving_enabled());
-    next_heuristic = next_heuristic % diving_heuristics.size();
-    return diving_heuristics[next_heuristic++];
-  }
-
-  bool is_diving_enabled() { return !diving_heuristics.empty(); }
-
   // The worker-local node heap.
   node_queue_t<i_t, f_t> node_queue;
-
-  // Keep track of the number of active diving worker that are associated with this
-  // (best-first) worker
-  omp_atomic_t<i_t> active_diving_workers;
-
-  // The maximum number of diving worker that are associated with this
-  // (best-first) worker
-  i_t max_diving_workers;
-
- private:
-  std::vector<search_strategy_t> diving_heuristics;
-  i_t next_heuristic;
 };
 
 }  // namespace cuopt::mathematical_optimization::mip

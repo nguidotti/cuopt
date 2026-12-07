@@ -9,6 +9,7 @@
 
 #include <branch_and_bound/bb_event.hpp>
 #include <branch_and_bound/deterministic_workers.hpp>
+#include <branch_and_bound/heuristic_manager.hpp>
 #include <branch_and_bound/mip_node.hpp>
 #include <branch_and_bound/node_queue.hpp>
 #include <branch_and_bound/pseudo_costs.hpp>
@@ -145,21 +146,21 @@ class branch_and_bound_t {
   }
 
   // Set a solution based on the user problem during the course of the solve
-  bool set_solution_from_heuristics(const std::vector<f_t>& solution, char symbol);
+  f_t set_solution_from_heuristics(const std::vector<f_t>& solution, char symbol);
 
   // Update the incumbent solution with the new feasible solution
   // found during branch and bound.
-  void set_solution_from_worker(const simplex::lp_problem_t<i_t, f_t>& lp,
-                                f_t leaf_objective,
-                                const std::vector<f_t>& leaf_solution,
-                                i_t leaf_depth,
-                                search_strategy_t thread_type);
+  f_t set_solution_from_worker(const simplex::lp_problem_t<i_t, f_t>& lp,
+                               f_t leaf_objective,
+                               const std::vector<f_t>& leaf_solution,
+                               i_t leaf_depth,
+                               search_strategy_t thread_type);
 
   // Map a sub-MIP solution back to the user space and try it as a new incumbent.
-  bool set_solution_from_submip(const simplex::lp_problem_t<i_t, f_t>& lp,
-                                const std::vector<f_t>& solution,
-                                const third_party_presolve_t<i_t, f_t>& presolver,
-                                search_strategy_t type);
+  f_t set_solution_from_submip(const simplex::lp_problem_t<i_t, f_t>& lp,
+                               const std::vector<f_t>& solution,
+                               const third_party_presolve_t<i_t, f_t>& presolver,
+                               search_strategy_t type);
 
   // Apply a solution found by a CPU FJ worker.
   void set_solution_from_cpu_fj(f_t obj, const std::vector<f_t>& assignment, double work_units);
@@ -186,6 +187,8 @@ class branch_and_bound_t {
   omp_atomic_t<i_t>& get_integer_pivots() { return exploration_stats_.integer_pivots; }
 
   bool has_solver_space_incumbent() const { return incumbent_.has_incumbent; }
+
+  void halt_solver();
 
   bool has_solver_stopped() const
   {
@@ -305,16 +308,7 @@ class branch_and_bound_t {
   // Worker pool dedicated to the best-first search
   bfs_worker_pool_t<i_t, f_t> bfs_worker_pool_;
 
-  // Worker pool dedicated to diving
-  heuristic_worker_pool_t<i_t, f_t> diving_worker_pool_;
-
-  // Worker pool dedicated to recursive RINS
-  heuristic_worker_pool_t<i_t, f_t> submip_worker_pool_;
-  std::vector<branch_and_bound_t*> active_submip_solvers_;
-  omp_mutex_t active_submip_solvers_mutex_;
-  submip_stats_t rins_stats_;
-  submip_stats_t rens_stats_;
-  submip_stats_t mutation_stats_;
+  heuristic_manager_t<i_t, f_t> heuristic_manager_;
 
   // Global status of the solver.
   omp_atomic_t<mip_status_t> solver_status_;
@@ -340,8 +334,6 @@ class branch_and_bound_t {
               i_t node_depth,
               i_t node_int_infeas,
               double work_time = -1);
-
-  void halt_solver();
 
   enum class cut_pass_action_t { CONTINUE, BREAK, RETURN };
 
@@ -377,7 +369,7 @@ class branch_and_bound_t {
   void repair_heuristic_solutions();
 
   // Launch a new diving worker from a given best-first worker.
-  bool launch_diving_worker(bfs_worker_t<i_t, f_t>* bfs_worker);
+  void launch_heuristic_worker(bfs_worker_t<i_t, f_t>* bfs_worker);
 
   bool accept_new_incumbent(f_t obj);
 
@@ -394,9 +386,6 @@ class branch_and_bound_t {
 
   // A worker attempts to steal nodes from another worker
   void work_stealing(bfs_worker_t<i_t, f_t>* worker);
-
-  // Launch a new RINS worker
-  bool launch_submip_worker(const std::vector<f_t>& sol);
 
   void launch_root_heuristics(const simplex::lp_problem_t<i_t, f_t>& lp,
                               const simplex::lp_solution_t<i_t, f_t>& lp_solution,
@@ -429,14 +418,16 @@ class branch_and_bound_t {
     simplex::dual_status_t lp_status,
     simplex::logger_t& log);
 
-  friend void solve_submip<i_t, f_t>(heuristic_worker_t<i_t, f_t>* worker,
-                                     branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                                     branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                                     const simplex::user_problem_t<i_t, f_t>& original_problem,
-                                     submip_stats_t& submip_stats,
-                                     f_t fixrate,
-                                     int64_t simplex_iter_used,
-                                     simplex::simplex_solver_settings_t<i_t, f_t> submip_settings);
+  friend heuristic_result_t<f_t> solve_submip<i_t, f_t>(
+    heuristic_worker_t<i_t, f_t>* worker,
+    branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+    branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+    const simplex::user_problem_t<i_t, f_t>& original_problem,
+    submip_manager_t<i_t, f_t>& submip_manager,
+    f_t fixrate,
+    int64_t simplex_iter_used,
+    double start_time,
+    simplex::simplex_solver_settings_t<i_t, f_t> submip_settings);
 
   // ============================================================================
   // Deterministic BSP (Bulk Synchronous Parallel) methods for deterministic parallel B&B
@@ -490,6 +481,7 @@ class branch_and_bound_t {
   template <typename PoolT>
   void deterministic_broadcast_snapshots(PoolT& pool, const std::vector<f_t>& incumbent_snapshot);
 
+  friend class heuristic_manager_t<i_t, f_t>;
   friend struct nondeterministic_policy_t<i_t, f_t>;
   friend struct deterministic_bfs_policy_t<i_t, f_t>;
   friend struct deterministic_diving_policy_t<i_t, f_t>;

@@ -13,6 +13,18 @@
 
 namespace cuopt::mathematical_optimization::mip {
 
+enum heuristic_phase_t { HEURISTIC_FEASIBILITY_PHASE = 0, HEURISIC_IMPROVEMENT_PHASE = 1 };
+
+template <typename f_t>
+struct heuristic_result_t {
+  int64_t id              = 0;
+  bool success            = false;
+  f_t reward              = 0;
+  f_t cost                = 0;
+  f_t elapsed_time        = 0;
+  heuristic_phase_t phase = HEURISTIC_FEASIBILITY_PHASE;
+};
+
 template <typename i_t, typename f_t>
 class heuristic_worker_t : public branch_and_bound_worker_t<i_t, f_t> {
  public:
@@ -50,16 +62,29 @@ class heuristic_worker_t : public branch_and_bound_worker_t<i_t, f_t> {
     if (!this->is_active.load(std::memory_order::relaxed)) { return; }
     this->is_active = false;
     this->domain_propagation.clear();
-
-    if (bfs_worker) {
-      assert(bfs_worker->active_diving_workers.load(std::memory_order::relaxed) > 0);
-      --bfs_worker->active_diving_workers;
-    }
   }
 
-  void dive(const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
-            const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-            branch_and_bound_stats_t<i_t, f_t>& heuristic_stats);
+  // Reset the bounds and basis to the root LP, dropping any branching or fixing from a previous
+  // run.
+  void reset_to_root(f_t root_objective,
+                     const std::vector<simplex::variable_status_t>& root_vstatus)
+  {
+    this->domain_propagation.clear();
+    start_node               = mip_node_t<i_t, f_t>(root_objective, root_vstatus);
+    this->leaf_vstatus       = root_vstatus;
+    this->leaf_problem.lower = this->root_lp.lower;
+    this->leaf_problem.upper = this->root_lp.upper;
+  }
+
+  heuristic_result_t<f_t> dive(const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
+                               const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                               branch_and_bound_stats_t<i_t, f_t>& heuristic_stats);
+
+  // Solve the LP relaxation of the start node. Returns true if the solution is fractional.
+  bool solve_start_lp(const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
+                      const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                      branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                      heuristic_result_t<f_t>& result);
 
   // Classify the node after solving its LP relaxation. HAS_CHILDREN means the node is fractional
   // and within the cutoff; the caller is responsible for branching.
@@ -76,9 +101,8 @@ class heuristic_worker_t : public branch_and_bound_worker_t<i_t, f_t> {
 
   mip_node_t<i_t, f_t> start_node;
 
-  // The best-first worker that is associated with this diving worker. Used for controlling the
-  // number of active diving workers.
-  bfs_worker_t<i_t, f_t>* bfs_worker{nullptr};
+  // Gap (upper - lower bound) when the heuristic was launched. Denominator of the reward.
+  f_t start_gap = std::numeric_limits<f_t>::infinity();
 };
 
 template <typename i_t, typename f_t>

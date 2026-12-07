@@ -49,7 +49,7 @@ node_status_t heuristic_worker_t<i_t, f_t>::classify_node(
 }
 
 template <typename i_t, typename f_t>
-void heuristic_worker_t<i_t, f_t>::dive(
+heuristic_result_t<f_t> heuristic_worker_t<i_t, f_t>::dive(
   const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
   const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
   branch_and_bound_stats_t<i_t, f_t>& heuristic_stats)
@@ -59,12 +59,14 @@ void heuristic_worker_t<i_t, f_t>::dive(
   logger_t log;
   log.log = false;
 
+  f_t start_time              = tic();
+  f_t improvement             = 0;
   const i_t diving_node_limit = settings.mip_hyper_params.diving_node_limit;
   const i_t backtrack_limit   = settings.mip_hyper_params.diving_backtrack_limit;
   this->recompute_basis       = true;
 
   bool is_start_feasible = this->rebuild_bounds_from_stack(settings);
-  if (!is_start_feasible) { return; }
+  if (!is_start_feasible) { return {.elapsed_time = toc(start_time)}; }
 
   branch_and_bound_t<i_t, f_t>* bnb_ptr = this->branch_and_bound_ptr;
   search_tree_t<i_t, f_t> dive_tree(std::move(this->start_node));
@@ -132,11 +134,11 @@ void heuristic_worker_t<i_t, f_t>::dive(
     node_status_t node_status = classify_node(
       node_ptr, lp_status, bnb_ptr->get_upper_bound(), settings, fractional, leaf_obj);
     if (node_status == node_status_t::INTEGER_FEASIBLE) {
-      bnb_ptr->set_solution_from_worker(this->leaf_problem,
-                                        leaf_obj,
-                                        this->leaf_solution.x,
-                                        node_ptr->depth,
-                                        this->search_strategy);
+      improvement += bnb_ptr->set_solution_from_worker(this->leaf_problem,
+                                                       leaf_obj,
+                                                       this->leaf_solution.x,
+                                                       node_ptr->depth,
+                                                       this->search_strategy);
     }
 
     if (node_status != node_status_t::HAS_CHILDREN) {
@@ -185,6 +187,74 @@ void heuristic_worker_t<i_t, f_t>::dive(
 
   heuristic_stats.nodes_explored += dive_stats.nodes_explored;
   heuristic_stats.total_simplex_iters += dive_stats.total_simplex_iters;
+
+  f_t reward = 0;
+  if (improvement > 0) {
+    reward = std::isfinite(this->start_gap) ? improvement / this->start_gap : 1;
+  }
+
+  return {.reward       = reward,
+          .cost         = static_cast<f_t>(dive_stats.total_simplex_iters),
+          .elapsed_time = toc(start_time)};
+}
+
+template <typename i_t, typename f_t>
+bool heuristic_worker_t<i_t, f_t>::solve_start_lp(
+  const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
+  const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+  branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+  heuristic_result_t<f_t>& result)
+{
+  f_t start_time                        = tic();
+  branch_and_bound_t<i_t, f_t>* bnb_ptr = this->branch_and_bound_ptr;
+  f_t upper_bound                       = bnb_ptr->get_upper_bound();
+
+  // Apply the bound changes of the start node on top of the root bounds.
+  this->leaf_problem.lower = this->root_lp.lower;
+  this->leaf_problem.upper = this->root_lp.upper;
+  this->domain_propagation.apply_stack(this->leaf_problem.lower, this->leaf_problem.upper);
+  this->domain_propagation.compute_activities(this->leaf_problem, this->Arow);
+  if (!this->domain_propagation.propagate_from_stack(
+        this->Arow, this->var_types, settings, this->leaf_problem)) {
+    result.elapsed_time = toc(start_time);
+    return false;
+  }
+
+  logger_t log;
+  log.log = false;
+  branch_and_bound_stats_t<i_t, f_t> lp_stats;
+  int64_t bnb_lp_iters = bnb_stats.total_simplex_iters;
+  f_t factor           = settings.mip_hyper_params.diving_iteration_limit_factor;
+  int64_t offset       = settings.mip_hyper_params.diving_iteration_limit_offset;
+  int64_t max_iter     = offset + factor * bnb_lp_iters;
+
+  decompress_vstatus(
+    this->start_node.packed_vstatus, this->leaf_problem.num_cols, this->leaf_vstatus);
+  this->recompute_basis            = true;
+  simplex::dual_status_t lp_status = this->solve_node_lp(
+    settings, &this->start_node, lp_stats, log, max_iter, bnb_stats.start_time, upper_bound);
+
+  heuristic_stats.total_simplex_iters += lp_stats.total_simplex_iters;
+  result.cost = lp_stats.total_simplex_iters;
+
+  std::vector<i_t> fractional;
+  f_t leaf_obj;
+  node_status_t node_status =
+    classify_node(&this->start_node, lp_status, upper_bound, settings, fractional, leaf_obj);
+
+  if (node_status == node_status_t::INTEGER_FEASIBLE) {
+    f_t improvement = bnb_ptr->set_solution_from_worker(this->leaf_problem,
+                                                        leaf_obj,
+                                                        this->leaf_solution.x,
+                                                        this->start_node.depth,
+                                                        this->search_strategy);
+    if (improvement > 0) {
+      result.reward = std::isfinite(this->start_gap) ? improvement / this->start_gap : 1;
+    }
+  }
+
+  result.elapsed_time = toc(start_time);
+  return node_status == node_status_t::HAS_CHILDREN;
 }
 
 template <typename i_t, typename f_t>

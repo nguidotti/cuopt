@@ -35,6 +35,8 @@ enum class search_strategy_t : int {
   MUTATION             = 9
 };
 
+constexpr int num_search_strategies = 10;
+
 enum class branch_direction_t { NONE = -1, DOWN = 0, UP = 1 };
 
 inline const char* search_strategy_to_string(search_strategy_t search_strategy)

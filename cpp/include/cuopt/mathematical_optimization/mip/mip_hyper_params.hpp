@@ -73,18 +73,23 @@ struct mip_hyper_params_t {
   //   U = unknown
   bool heuristic_show_type = false;
 
+  f_t heuristic_observation_decay  = 0.98;
+  f_t heuristic_cost_prior         = 1;
+  f_t heuristic_cost_count_prior   = 1;
+  f_t heuristic_reward_alpha_prior = 0.5;
+  f_t heuristic_reward_beta_prior  = 1.5;
+
   // ---------------------------------------------------------------------------------------------
   // Branch-and-bound
   // ---------------------------------------------------------------------------------------------
 
-  // Set the number of workers for best-first search, diving and sub-MIP. This is given in terms
+  // Set the number of workers for best-first search and CPU heuristics. This is given in terms
   // of the total number of threads allocated to B&B and do not need to sum to 1 as
   // the OpenMP will automatically switch between them at every sync point. The only exception is
   // that BFS workers are long-lived so setting a high number here may prevent the other
   // workers to execute.
-  f_t bnb_bfs_workers_ratio    = 0.5;
-  f_t bnb_diving_workers_ratio = 0.5;
-  f_t bnb_submip_workers_ratio = 0.125;
+  f_t bnb_bfs_workers_ratio       = 0.5;
+  f_t bnb_heuristic_workers_ratio = 0.5;
 
   // Indicate the chance in which a worker can steal a node from another worker.
   f_t bnb_steal_chance = 0.05;

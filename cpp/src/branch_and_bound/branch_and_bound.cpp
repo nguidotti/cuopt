@@ -158,6 +158,28 @@ f_t sgn(f_t x)
   return x < 0 ? -1 : 1;
 }
 
+// Smallest nonzero |c_j| of the objective, or 0 if the objective is zero.
+template <typename f_t>
+f_t min_abs_nonzero_coeff(const std::vector<f_t>& objective)
+{
+  f_t min_abs = std::numeric_limits<f_t>::infinity();
+  for (f_t c : objective) {
+    if (c != 0) { min_abs = std::min(min_abs, std::abs(c)); }
+  }
+  return std::isfinite(min_abs) ? min_abs : 0;
+}
+
+// Largest |c_j| of the objective.
+template <typename f_t>
+f_t max_abs_coeff(const std::vector<f_t>& objective)
+{
+  f_t max_abs = 0;
+  for (f_t c : objective) {
+    max_abs = std::max(max_abs, std::abs(c));
+  }
+  return max_abs;
+}
+
 }  // namespace
 
 template <typename i_t, typename f_t>
@@ -180,6 +202,9 @@ branch_and_bound_t<i_t, f_t>::branch_and_bound_t(
     root_crossover_soln_(1, 1),
     seed_generator_(solver_settings.random_seed),
     pc_(1, solver_settings),
+    heuristic_manager_(solver_settings,
+                       min_abs_nonzero_coeff(user_problem.objective),
+                       max_abs_coeff(user_problem.objective)),
     solver_status_(mip_status_t::UNSET)
 {
   exploration_stats_.start_time = start_time;
@@ -291,12 +316,7 @@ void branch_and_bound_t<i_t, f_t>::set_initial_pseudocost(
 template <typename i_t, typename f_t>
 void branch_and_bound_t<i_t, f_t>::halt_solver()
 {
-  std::lock_guard lock(active_submip_solvers_mutex_);
-  node_concurrent_halt_.store(true, std::memory_order::release);
-
-  for (i_t i = 0; i < active_submip_solvers_.size(); ++i) {
-    if (active_submip_solvers_[i]) { active_submip_solvers_[i]->halt_solver(); }
-  }
+  heuristic_manager_.submip_manager.halt_submip();
 }
 
 template <typename i_t, typename f_t>
@@ -434,8 +454,8 @@ bool branch_and_bound_t<i_t, f_t>::accept_new_incumbent(f_t obj)
 }
 
 template <typename i_t, typename f_t>
-bool branch_and_bound_t<i_t, f_t>::set_solution_from_heuristics(const std::vector<f_t>& solution,
-                                                                char symbol)
+f_t branch_and_bound_t<i_t, f_t>::set_solution_from_heuristics(const std::vector<f_t>& solution,
+                                                               char symbol)
 {
   mutex_original_lp_.lock();
   if (solution.size() != original_problem_.num_cols) {
@@ -445,12 +465,11 @@ bool branch_and_bound_t<i_t, f_t>::set_solution_from_heuristics(const std::vecto
   std::vector<f_t> crushed_solution;
   crush_primal_solution<i_t, f_t>(
     original_problem_, original_lp_, solution, new_slacks_, crushed_solution);
-  f_t obj = compute_objective(original_lp_, crushed_solution);
+  f_t obj         = compute_objective(original_lp_, crushed_solution);
+  f_t improvement = 0;
 
   mutex_original_lp_.unlock();
-  bool is_feasible    = false;
   bool attempt_repair = false;
-  bool success        = false;
 
   settings_.log.debug_format(
     "{} found solution with obj={:.4g}", symbol, compute_user_objective(original_lp_, obj));
@@ -467,25 +486,24 @@ bool branch_and_bound_t<i_t, f_t>::set_solution_from_heuristics(const std::vecto
       crush_primal_solution<i_t, f_t>(
         original_problem_, original_lp_, solution, new_slacks_, crushed_solution);
     }
-    is_feasible = check_guess(original_lp_,
-                              settings_,
-                              var_types_,
-                              crushed_solution,
-                              primal_err,
-                              bound_err,
-                              num_fractional,
-                              integral_err);
+    bool is_feasible = check_guess(original_lp_,
+                                   settings_,
+                                   var_types_,
+                                   crushed_solution,
+                                   primal_err,
+                                   bound_err,
+                                   num_fractional,
+                                   integral_err);
     mutex_original_lp_.unlock();
 
     if (is_feasible) {
       std::lock_guard lock(mutex_upper_);
       if (accept_new_incumbent(obj)) {
-        f_t current_upper_bound = upper_bound_.load(std::memory_order::relaxed);
-        upper_bound_            = std::min(current_upper_bound, obj);
+        f_t old_upper_bound = upper_bound_.fetch_min(obj, std::memory_order::relaxed);
         incumbent_.set_incumbent_solution(obj, crushed_solution);
-        if (current_upper_bound > upper_bound_.load(std::memory_order::relaxed)) {
+        if (obj < old_upper_bound) {
+          improvement = old_upper_bound - obj;
           report_heuristic(obj, symbol);
-          success = true;
         }
       }
     } else {
@@ -510,7 +528,7 @@ bool branch_and_bound_t<i_t, f_t>::set_solution_from_heuristics(const std::vecto
     mutex_repair_.unlock();
   }
 
-  if (success) {
+  if (improvement > 0) {
     f_t lower_bound = get_lower_bound();
     f_t user_lower  = compute_user_objective(original_lp_, lower_bound);
     f_t user_obj    = compute_user_objective(original_lp_, obj);
@@ -523,7 +541,7 @@ bool branch_and_bound_t<i_t, f_t>::set_solution_from_heuristics(const std::vecto
     }
   }
 
-  return success;
+  return improvement;
 }
 
 template <typename i_t, typename f_t>
@@ -604,7 +622,7 @@ void branch_and_bound_t<i_t, f_t>::set_solution_from_cpu_fj(f_t obj,
 // expects a solution on the user space. So we go from presolved space -> augmented space ->
 // user space.
 template <typename i_t, typename f_t>
-bool branch_and_bound_t<i_t, f_t>::set_solution_from_submip(
+f_t branch_and_bound_t<i_t, f_t>::set_solution_from_submip(
   const lp_problem_t<i_t, f_t>& lp,
   const std::vector<f_t>& solution,
   const third_party_presolve_t<i_t, f_t>& presolver,
@@ -620,13 +638,13 @@ bool branch_and_bound_t<i_t, f_t>::set_solution_from_submip(
   uncrush_primal_solution(original_problem_, lp, leaf_sol, user_sol);
   mutex_original_lp_.unlock();
 
-  bool success = set_solution_from_heuristics(
+  f_t improvement = set_solution_from_heuristics(
     user_sol, feasible_solution_symbol(type, settings_.mip_hyper_params.heuristic_show_type));
-  if (success) {
+  if (improvement > 0) {
     if (settings_.solution_callback != nullptr) { settings_.solution_callback(user_sol, obj); }
   }
 
-  return success;
+  return improvement;
 }
 
 template <typename i_t, typename f_t>
@@ -881,11 +899,11 @@ void branch_and_bound_t<i_t, f_t>::set_final_solution(mip_solution_t<i_t, f_t>& 
 }
 
 template <typename i_t, typename f_t>
-void branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i_t, f_t>& lp,
-                                                            f_t leaf_objective,
-                                                            const std::vector<f_t>& leaf_solution,
-                                                            i_t leaf_depth,
-                                                            search_strategy_t thread_type)
+f_t branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i_t, f_t>& lp,
+                                                           f_t leaf_objective,
+                                                           const std::vector<f_t>& leaf_solution,
+                                                           i_t leaf_depth,
+                                                           search_strategy_t thread_type)
 {
   // The root diving uses a frozen problem for the cut pass that it was
   // launched from. Later cut passes may modify the problem, causing a dimension mismatch
@@ -899,7 +917,8 @@ void branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i
   }
   mutex_original_lp_.unlock();
 
-  bool success = false;
+  f_t improvement = 0;
+
   settings_.log.debug(
     "%c found a feasible solution with obj=%.10e.\n",
     feasible_solution_symbol(thread_type, settings_.mip_hyper_params.heuristic_show_type),
@@ -908,12 +927,12 @@ void branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i
   mutex_upper_.lock();
   if (accept_new_incumbent(leaf_objective)) {
     incumbent_.set_incumbent_solution(leaf_objective, sol.empty() ? leaf_solution : sol);
-    upper_bound_.fetch_min(leaf_objective, std::memory_order::relaxed);
+    f_t old_upper = upper_bound_.fetch_min(leaf_objective, std::memory_order::relaxed);
 
     char symbol =
       feasible_solution_symbol(thread_type, settings_.mip_hyper_params.heuristic_show_type);
     report(lp, symbol, leaf_objective, get_lower_bound(), leaf_depth, 0);
-    success = true;
+    improvement = std::max<f_t>(old_upper - leaf_objective, 0);
 
     if (settings_.solution_callback != nullptr) {
       std::vector<f_t> original_x;
@@ -923,7 +942,7 @@ void branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i
   }
   mutex_upper_.unlock();
 
-  if (success) {
+  if (improvement > 0) {
     f_t lower_bound = get_lower_bound();
     f_t user_lower  = compute_user_objective(original_lp_, lower_bound);
     f_t user_obj    = compute_user_objective(original_lp_, leaf_objective);
@@ -935,6 +954,8 @@ void branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i
       node_concurrent_halt_ = true;
     }
   }
+
+  return improvement;
 }
 
 template <typename i_t, typename f_t>
@@ -1422,15 +1443,21 @@ void branch_and_bound_t<i_t, f_t>::plunge_with(bfs_worker_t<i_t, f_t>* worker,
   f_t rel_gap     = user_relative_gap(user_obj, user_lower);
   f_t abs_gap     = compute_user_abs_gap(worker->leaf_problem, upper_bound, lower_bound);
 
-  bool can_launch_new_submip = true;
+  bool launch_heuristics = true;
 
   while (stack.size() > 0 && (solver_status_ == mip_status_t::UNSET && is_running_) &&
          rel_gap > settings_.relative_mip_gap_tol && abs_gap > settings_.absolute_mip_gap_tol) {
     if (worker->worker_id == 0) { repair_heuristic_solutions(); }
 
-    if (worker->active_diving_workers < worker->max_diving_workers &&
-        worker->node_queue.diving_queue_size() > 0) {
-      launch_diving_worker(worker);
+    if (!settings_.inside_submip || launch_heuristics) {
+      heuristic_manager_.launch_heuristic_on_node(worker,
+                                                  original_problem_,
+                                                  incumbent_,
+                                                  mutex_upper_,
+                                                  settings_,
+                                                  exploration_stats_,
+                                                  heuristic_stats_);
+      launch_heuristics = false;
     }
 
     if (bfs_worker_pool_.num_idle() > 0 && worker->node_queue.best_first_queue_size() > 0) {
@@ -1555,10 +1582,6 @@ void branch_and_bound_t<i_t, f_t>::plunge_with(bfs_worker_t<i_t, f_t>* worker,
     worker->recompute_basis = node_status != node_status_t::HAS_CHILDREN;
 
     if (node_status == node_status_t::HAS_CHILDREN) {
-      if (can_launch_new_submip) {
-        can_launch_new_submip = !launch_submip_worker(worker->leaf_solution.x);
-      }
-
       // The stack should only contain the children of the current parent.
       // If the stack size is greater than 0,
       // we pop the current node from the stack and place it in the global heap,
@@ -1680,29 +1703,6 @@ void branch_and_bound_t<i_t, f_t>::best_first_search_with(bfs_worker_t<i_t, f_t>
   f_t steal_chance                   = settings_.mip_hyper_params.bnb_steal_chance;
   node_queue_t<i_t, f_t>& node_queue = worker->node_queue;
 
-  mip_hyper_params_t<i_t, f_t> diving_settings = settings_.mip_hyper_params;
-  if (diving_settings.diving_guided != 0 && !has_solver_space_incumbent()) {
-    diving_settings.diving_guided = 0;
-  }
-
-  if (diving_settings.diving_farkas != 0) {
-    f_t obj_dyn;
-    if (std::abs(worker->leaf_problem.min_abs_obj_coeff) < settings_.zero_tol) {
-      obj_dyn = std::abs(worker->leaf_problem.max_abs_obj_coeff) < settings_.zero_tol
-                  ? 0
-                  : std::numeric_limits<f_t>::infinity();
-    } else {
-      obj_dyn =
-        std::log10(worker->leaf_problem.max_abs_obj_coeff / worker->leaf_problem.min_abs_obj_coeff);
-    }
-    if (obj_dyn < diving_settings.diving_farkas_obj_dynamism_tol) {
-      diving_settings.diving_farkas = 0;
-    }
-  }
-
-  worker->calculate_max_diving_workers(bfs_worker_pool_.size(), diving_worker_pool_.size());
-  worker->update_diving_heuristic_list(diving_settings);
-
   while (solver_status_ == mip_status_t::UNSET && abs_gap > settings_.absolute_mip_gap_tol &&
          rel_gap > settings_.relative_mip_gap_tol && node_queue.best_first_queue_size() > 0) {
     if (submip_halt_callback_) {
@@ -1728,16 +1728,6 @@ void branch_and_bound_t<i_t, f_t>::best_first_search_with(bfs_worker_t<i_t, f_t>
       solver_status_        = mip_status_t::HALT;
       node_concurrent_halt_ = true;
       break;
-    }
-
-    // If the guided diving was disabled previously due to the lack of an incumbent solution,
-    // re-enable as soon as a new incumbent is found.
-    if (diving_worker_pool_.size() > 0 && settings_.mip_hyper_params.diving_guided != 0 &&
-        diving_settings.diving_guided == 0) {
-      if (has_solver_space_incumbent()) {
-        diving_settings.diving_guided = 1;
-        worker->update_diving_heuristic_list(diving_settings);
-      }
     }
 
     if (toc(exploration_stats_.start_time) > settings_.time_limit) {
@@ -1796,178 +1786,6 @@ void branch_and_bound_t<i_t, f_t>::best_first_search_with(bfs_worker_t<i_t, f_t>
     is_running_ = false;
     halt_solver();
   }
-}
-
-template <typename i_t, typename f_t>
-bool branch_and_bound_t<i_t, f_t>::launch_diving_worker(bfs_worker_t<i_t, f_t>* bfs_worker)
-{
-  if (!bfs_worker->is_diving_enabled()) return false;
-
-  // Get an idle worker.
-  heuristic_worker_t<i_t, f_t>* diving_worker = diving_worker_pool_.pop_idle_worker();
-  if (diving_worker == nullptr) { return false; }
-
-  bool success = bfs_worker->node_queue.diving_init(diving_worker->start_node,
-                                                    diving_worker->domain_propagation);
-  if (!success) {
-    diving_worker_pool_.return_worker_to_pool(diving_worker);
-    return false;
-  }
-
-  if (upper_bound_.load(std::memory_order::relaxed) < diving_worker->start_node.lower_bound) {
-    diving_worker_pool_.return_worker_to_pool(diving_worker);
-    return false;
-  }
-
-  if (toc(exploration_stats_.start_time) > settings_.time_limit ||
-      solver_status_ != mip_status_t::UNSET) {
-    diving_worker_pool_.return_worker_to_pool(diving_worker);
-    return false;
-  }
-
-  auto strategy                  = bfs_worker->next_diving_heuristic();
-  diving_worker->search_strategy = strategy;
-  diving_worker->bfs_worker      = bfs_worker;
-
-  if (strategy == search_strategy_t::GUIDED_DIVING) {
-    mutex_upper_.lock();
-    diving_worker->current_incumbent = incumbent_.x;
-    mutex_upper_.unlock();
-  }
-
-  diving_worker->set_active();
-  ++bfs_worker->active_diving_workers;
-
-  assert(bfs_worker->active_diving_workers.load(std::memory_order::relaxed) <=
-         bfs_worker->max_diving_workers);
-
-#pragma omp task affinity(*diving_worker) priority(CUOPT_DEFAULT_TASK_PRIORITY) default(none) \
-  firstprivate(diving_worker)
-  {
-    diving_worker->dive(settings_, exploration_stats_, heuristic_stats_);
-    diving_worker_pool_.return_worker_to_pool(diving_worker);
-  }
-
-  return true;
-}
-
-template <typename i_t, typename f_t>
-bool branch_and_bound_t<i_t, f_t>::launch_submip_worker(const std::vector<f_t>& sol)
-{
-  bool enable_rins = settings_.mip_hyper_params.submip_rins != 0;
-  bool enable_rens = settings_.mip_hyper_params.submip_rens != 0;
-  bool enable_mutation =
-    settings_.mip_hyper_params.submip_mutation != 0 && !settings_.inside_submip;
-
-  if (solver_status_ != mip_status_t::UNSET) return false;
-  if (node_concurrent_halt_.load(std::memory_order::acquire)) return false;
-  if (!enable_rins && !enable_rens && !enable_mutation) return false;
-  if (!enable_rens && !incumbent_.has_incumbent) return false;
-  if (submip_worker_pool_.num_idle() == 0) return false;
-
-  int64_t bnb_iters       = exploration_stats_.total_simplex_iters;
-  int64_t heuristic_iters = heuristic_stats_.total_simplex_iters;
-  f_t heuristic_ratio     = settings_.mip_hyper_params.submip_heuristic_ratio;
-  if (settings_.inside_submip &&
-      heuristic_iters > heuristic_ratio * (bnb_iters + heuristic_iters)) {
-    return false;
-  }
-
-  heuristic_worker_t<i_t, f_t>* worker = submip_worker_pool_.pop_idle_worker();
-  if (!worker) return false;
-
-  mutex_upper_.lock();
-  bool has_incumbent = incumbent_.has_incumbent;
-  bool use_mutation  = has_incumbent && enable_mutation && worker->worker_id == 0;
-  bool use_rins      = has_incumbent && enable_rins && !use_mutation;
-  if (use_mutation || use_rins) worker->current_incumbent = incumbent_.x;
-  mutex_upper_.unlock();
-
-  if (!use_mutation && !use_rins && !enable_rens) {
-    submip_worker_pool_.return_worker_to_pool(worker);
-    return false;
-  }
-
-  // Note that this node does not have the vstatus (it was cleared at the start of B&B exploration)
-  worker->start_node         = mip_node_t<i_t, f_t>(root_objective_, root_vstatus_);
-  worker->leaf_vstatus       = root_vstatus_;
-  worker->leaf_problem.lower = original_lp_.lower;
-  worker->leaf_problem.upper = original_lp_.upper;
-  worker->leaf_solution.x    = sol;
-  worker->set_active();
-
-  simplex_solver_settings_t<i_t, f_t> submip_settings = settings_;
-  submip_settings.concurrent_halt                     = &node_concurrent_halt_;
-
-  if (use_mutation) {
-    worker->search_strategy = search_strategy_t::MUTATION;
-#pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) firstprivate(worker)
-    {
-      mutation(worker,
-               exploration_stats_,
-               heuristic_stats_,
-               original_problem_,
-               mutation_stats_,
-               submip_settings);
-      submip_worker_pool_.return_worker_to_pool(worker);
-    }
-    return true;
-  }
-
-  if (use_rins) {
-    worker->search_strategy = search_strategy_t::RINS;
-    if (settings_.inside_submip) {
-      // LLVM libomp's GOMP compatibility path skips GCC's firstprivate copy
-      // function for included tasks.
-      rins(worker,
-           exploration_stats_,
-           heuristic_stats_,
-           original_problem_,
-           rins_stats_,
-           submip_settings);
-      submip_worker_pool_.return_worker_to_pool(worker);
-    } else {
-#pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) \
-  firstprivate(worker, submip_settings)
-      {
-        rins(worker,
-             exploration_stats_,
-             heuristic_stats_,
-             original_problem_,
-             rins_stats_,
-             submip_settings);
-        submip_worker_pool_.return_worker_to_pool(worker);
-      }
-    }
-    return true;
-  }
-
-  worker->search_strategy = search_strategy_t::RENS;
-  if (settings_.inside_submip) {
-    // LLVM libomp's GOMP compatibility path skips GCC's firstprivate copy
-    // function for included tasks.
-    rens(worker,
-         exploration_stats_,
-         heuristic_stats_,
-         original_problem_,
-         rens_stats_,
-         submip_settings);
-    submip_worker_pool_.return_worker_to_pool(worker);
-  } else {
-#pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) \
-  firstprivate(worker, submip_settings)
-    {
-      rens(worker,
-           exploration_stats_,
-           heuristic_stats_,
-           original_problem_,
-           rens_stats_,
-           submip_settings);
-      submip_worker_pool_.return_worker_to_pool(worker);
-    }
-  }
-
-  return true;
 }
 
 template <typename i_t, typename f_t>
@@ -2081,14 +1899,14 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
              exploration_stats_,
              heuristic_stats_,
              original_problem_,
-             rins_stats_,
+             heuristic_manager_.submip_manager,
              submip_settings);
       } else {
         rens(worker,
              exploration_stats_,
              heuristic_stats_,
              original_problem_,
-             rens_stats_,
+             heuristic_manager_.submip_manager,
              submip_settings);
       }
       worker->cleanup();
@@ -2103,14 +1921,14 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
                exploration_stats_,
                heuristic_stats_,
                original_problem_,
-               rins_stats_,
+               heuristic_manager_.submip_manager,
                submip_settings);
         } else {
           rens(worker,
                exploration_stats_,
                heuristic_stats_,
                original_problem_,
-               rens_stats_,
+               heuristic_manager_.submip_manager,
                submip_settings);
         }
         worker->cleanup();
@@ -2149,7 +1967,7 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
                exploration_stats_,
                heuristic_stats_,
                original_problem_,
-               mutation_stats_,
+               heuristic_manager_.submip_manager,
                submip_settings);
       worker->cleanup();
     } else {
@@ -2162,7 +1980,7 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
                  exploration_stats_,
                  heuristic_stats_,
                  original_problem_,
-                 mutation_stats_,
+                 heuristic_manager_.submip_manager,
                  submip_settings);
         worker->cleanup();
         --(*worker_count);
@@ -2832,10 +2650,7 @@ mip_status_t branch_and_bound_t<i_t, f_t>::solve(mip_solution_t<i_t, f_t>& solut
   exploration_stats_.nodes_explored   = 0;
   lower_bound_numerical_              = inf;
   original_lp_.A.to_compressed_row(Arow_);
-
-  active_submip_solvers_mutex_.lock();
-  active_submip_solvers_.assign(settings_.max_cut_passes, nullptr);
-  active_submip_solvers_mutex_.unlock();
+  heuristic_manager_.submip_manager.resize_bnb_slots(settings_.max_cut_passes);
 
   settings_.log.debug("Reduced cost strengthening enabled: %d\n",
                       settings_.reduced_cost_strengthening);
@@ -3514,10 +3329,10 @@ mip_status_t branch_and_bound_t<i_t, f_t>::solve(mip_solution_t<i_t, f_t>& solut
     } else {
       const auto& params = settings_.mip_hyper_params;
 
-      const i_t num_workers        = settings_.num_threads;
-      const i_t num_bfs_workers    = std::max(num_workers * params.bnb_bfs_workers_ratio, 1.0);
-      const i_t num_submip_workers = std::max(num_workers * params.bnb_submip_workers_ratio, 1.0);
-      const i_t num_diving_workers = std::max(num_workers * params.bnb_diving_workers_ratio, 1.0);
+      const i_t num_workers     = settings_.num_threads;
+      const i_t num_bfs_workers = std::max(num_workers * params.bnb_bfs_workers_ratio, 1.0);
+      const i_t num_heuristic_workers =
+        std::max(num_workers * params.bnb_heuristic_workers_ratio, 1.0);
       bfs_worker_pool_.init(num_bfs_workers,
                             original_lp_,
                             Arow_,
@@ -3533,41 +3348,7 @@ mip_status_t branch_and_bound_t<i_t, f_t>::solve(mip_solution_t<i_t, f_t>& solut
                             root_relax_work_estimate_,
                             this,
                             seed_generator_);
-      submip_worker_pool_.init(num_submip_workers,
-                               original_lp_,
-                               Arow_,
-                               var_types_,
-                               symmetry_,
-                               &probing_implied_bound_,
-                               clique_table_.get(),
-                               settings_,
-                               pc_,
-                               root_relax_soln_.x,
-                               edge_norms_,
-                               new_slacks_,
-                               root_relax_work_estimate_,
-                               this,
-                               seed_generator_);
-
-      diving_worker_pool_.init(num_diving_workers,
-                               original_lp_,
-                               Arow_,
-                               var_types_,
-                               symmetry_,
-                               &probing_implied_bound_,
-                               clique_table_.get(),
-                               settings_,
-                               pc_,
-                               root_relax_soln_.x,
-                               edge_norms_,
-                               new_slacks_,
-                               root_relax_work_estimate_,
-                               this,
-                               seed_generator_);
-
-      active_submip_solvers_mutex_.lock();
-      active_submip_solvers_.assign(num_submip_workers, nullptr);
-      active_submip_solvers_mutex_.unlock();
+      heuristic_manager_.init(num_heuristic_workers, this);
 
       bfs_worker_t<i_t, f_t>* initial_worker = bfs_worker_pool_.pop_idle_worker();
       node_queue_t<i_t, f_t>& node_queue     = initial_worker->node_queue;

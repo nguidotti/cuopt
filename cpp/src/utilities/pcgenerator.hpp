@@ -8,6 +8,9 @@
 #pragma once
 
 #include <stdint.h>
+#include <cassert>
+#include <cmath>
+#include <numbers>
 #include <utility>
 #include <vector>
 
@@ -180,6 +183,59 @@ class pcgenerator_t {
       size_t j = uniform(i, seq.size());
       if (j != i) std::swap(seq[i], seq[j]);
     }
+  }
+
+  /**
+   * @brief Draw a random number from a normal distribution N(mu, sigma)
+   * via Box-Muller.
+   */
+  template <typename T>
+  T normal(T mu = T(0), T sigma = T(1))
+  {
+    T u1 = T{1} - next<T>();  // (0, 1], avoiding log(0).
+    T u2 = next<T>();
+    T x  = std::sqrt(-2 * std::log(u1)) * std::cos(2 * std::numbers::pi_v<T> * u2);
+    return mu + sigma * x;
+  }
+
+  /**
+   * @brief Draw a random number from a gamma distribution with shape @p alpha and rate @p beta
+   * (mean alpha / beta) via Marsaglia-Tsang.
+   */
+  template <typename T>
+  T gamma(T alpha, T beta)
+  {
+    assert(alpha > 0 && beta > 0 && "gamma: alpha and beta must be positive");
+    if (alpha < 1) {
+      // Gamma(alpha) = Gamma(alpha + 1) * U^(1 / alpha)
+      T u = T{1} - next<T>();
+      return gamma(alpha + 1, beta) * std::pow(u, 1 / alpha);
+    }
+
+    const T d = alpha - T{1} / 3;
+    const T c = 1 / std::sqrt(9 * d);
+    while (true) {
+      const T z = normal<T>();
+      const T t = 1 + c * z;
+      if (t <= 0) { continue; }
+      const T v = t * t * t;
+      const T u = T{1} - next<T>();  // (0, 1], avoiding log(0).
+      if (u < 1 - 0.0331 * z * z * z * z) { return d * v / beta; }
+      if (std::log(u) < z * z / 2 + d * (1 - v + std::log(v))) { return d * v / beta; }
+    }
+  }
+
+  /**
+   * @brief Draw a random number from a beta distribution Beta(alpha, beta) as X / (X + Y) with
+   * X ~ Gamma(alpha, 1) and Y ~ Gamma(beta, 1).
+   */
+  template <typename T>
+  T beta(T alpha, T beta)
+  {
+    const T x = gamma(alpha, T{1});
+    const T y = gamma(beta, T{1});
+    if (x + y == 0) { return alpha / (alpha + beta); }  // both underflow when alpha, beta << 1
+    return x / (x + y);
   }
 
  private:
