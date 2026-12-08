@@ -42,6 +42,8 @@ class heuristic_manager_t {
   std::vector<f_t> heuristic_num_launched_;
 
   omp_atomic_t<i_t> total_calls_ = 0;
+  f_t total_reward_on_success    = 0;  // Accumulate the rewards without decay
+  f_t total_completed_           = 0;  // Count the number of completed runs
 
   // Enable farkas diving
   bool enable_farkas_diving_ = false;

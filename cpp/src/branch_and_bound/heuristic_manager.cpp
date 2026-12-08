@@ -169,16 +169,8 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
 
   std::lock_guard lock(stats_mutex_);
 
-  f_t total_calls   = 0;
-  f_t total_success = 0;
-  for (search_strategy_t heuristic : heuristic_list) {
-    i_t k = static_cast<i_t>(heuristic);
-    total_calls += heuristic_num_calls_[k];
-    total_success += reward_sum_on_success_[k];
-  }
-
   f_t prior_strength               = settings.mip_hyper_params.heuristic_reward_prior_strength;
-  f_t pooled_rate                  = (total_success + 0.5) / (total_calls + 2);
+  f_t pooled_rate                  = (total_reward_on_success + 0.5) / (total_completed_ + 2);
   f_t reward_alpha_prior           = prior_strength * pooled_rate;
   f_t reward_beta_prior            = prior_strength * (1 - pooled_rate);
   search_strategy_t best_heuristic = heuristic_list.front();
@@ -325,11 +317,14 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
 
   i_t k      = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
   f_t decay  = settings.mip_hyper_params.heuristic_observation_decay;
-  f_t reward = result.reward > 0 ? std::min<f_t>(0.5 + 0.5 * result.reward, 1) : 0;
+  f_t reward = result.reward > 1e-6 ? std::min<f_t>(0.5 + 0.5 * result.reward, 1) : 0;
   reward_sum_on_success_[k] = reward_sum_on_success_[k] * decay + reward;
   reward_sum_on_failure_[k] = reward_sum_on_failure_[k] * decay + (1 - reward);
   heuristic_cost_[k]        = heuristic_cost_[k] * decay + result.cost;
   heuristic_num_calls_[k]   = heuristic_num_calls_[k] * decay + 1;
+
+  ++total_completed_;
+  total_reward_on_success += reward;
 
   DEBUG_CONTROLLER(
     "{}: heuristic={}, reward={:.4g}, adjusted_reward={:.4g}, cost={:.4g}, start_gap={:.4g}, "
