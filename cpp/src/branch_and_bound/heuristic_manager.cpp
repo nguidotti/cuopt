@@ -175,7 +175,7 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
   f_t reward_beta_prior            = prior_strength * (1 - pooled_rate);
   search_strategy_t best_heuristic = heuristic_list.front();
   search_strategy_t least_launched = heuristic_list.front();
-  f_t best_score                   = -1;
+  f_t best_score                   = -std::numeric_limits<f_t>::infinity();
 
   // Budgeted Thompson sampling
   for (search_strategy_t heuristic : heuristic_list) {
@@ -194,10 +194,11 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
       continue;
     }
 
-    f_t cost_rate = rng.gamma(heuristic_num_calls_[k], std::max<f_t>(heuristic_cost_[k], 1));
-    f_t reward    = rng.beta(reward_alpha_prior + reward_sum_on_success_[k],
-                          reward_beta_prior + reward_sum_on_failure_[k]);
-    f_t score     = reward * cost_rate;
+    // Score in log space: log(reward) + log(cost_rate)
+    f_t cost_rate  = rng.gamma(heuristic_num_calls_[k], std::max<f_t>(heuristic_cost_[k], 1));
+    f_t log_reward = rng.log_beta(reward_alpha_prior + reward_sum_on_success_[k],
+                                  reward_beta_prior + reward_sum_on_failure_[k]);
+    f_t score      = log_reward + std::log(cost_rate);
 
     if (score > best_score) {
       best_score     = score;
@@ -205,7 +206,7 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
     }
   }
 
-  if (best_score < 0) { best_heuristic = least_launched; }
+  if (best_score == -std::numeric_limits<f_t>::infinity()) { best_heuristic = least_launched; }
   ++heuristic_num_launched_[static_cast<i_t>(best_heuristic)];
   return best_heuristic;
 }

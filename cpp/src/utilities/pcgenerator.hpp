@@ -238,6 +238,34 @@ class pcgenerator_t {
     return x / (x + y);
   }
 
+  /**
+   * @brief Draw the logarithm of a random number from a gamma distribution with shape @p alpha
+   * and rate 1. Unlike log(gamma(alpha, 1)), it does not underflow when alpha << 1.
+   */
+  template <typename T>
+  T log_gamma(T alpha)
+  {
+    if (alpha < 1) {
+      // log Gamma(alpha) = log Gamma(alpha + 1) + log(U) / alpha
+      T u = T{1} - next<T>();
+      return std::log(gamma(alpha + 1, T{1})) + std::log(u) / alpha;
+    }
+    return std::log(gamma(alpha, T{1}));
+  }
+
+  /**
+   * @brief Draw the logarithm of a random number from a beta distribution Beta(alpha, beta) as
+   * log X - log(X + Y) with X ~ Gamma(alpha, 1) and Y ~ Gamma(beta, 1).
+   */
+  template <typename T>
+  T log_beta(T alpha, T beta)
+  {
+    const T log_x   = log_gamma(alpha);
+    const T log_y   = log_gamma(beta);
+    const T log_max = log_x > log_y ? log_x : log_y;
+    return log_x - log_max - std::log1p(std::exp(-std::abs(log_x - log_y)));
+  }
+
  private:
   uint64_t state;
   uint64_t stream;
