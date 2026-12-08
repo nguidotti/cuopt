@@ -18,9 +18,7 @@ namespace cuopt::mathematical_optimization::mip {
 template <typename i_t, typename f_t>
 class heuristic_manager_t {
  public:
-  explicit heuristic_manager_t(const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
-                               f_t min_abs_obj_coeff,
-                               f_t max_abs_obj_coeff);
+  explicit heuristic_manager_t(const simplex::simplex_solver_settings_t<i_t, f_t>& settings);
 
   void launch_heuristic_on_node(bfs_worker_t<i_t, f_t>* bfs_worker,
                                 const simplex::user_problem_t<i_t, f_t>& original_problem,
@@ -38,12 +36,12 @@ class heuristic_manager_t {
  private:
   heuristic_worker_pool_t<i_t, f_t> worker_pool_;
 
-  omp_atomic_t<heuristic_phase_t> phase_ = HEURISTIC_FEASIBILITY_PHASE;
   omp_mutex_t stats_mutex_;
   std::vector<f_t> reward_sum_on_success_;
   std::vector<f_t> reward_sum_on_failure_;
   std::vector<f_t> heuristic_cost_;
   std::vector<f_t> heuristic_num_calls_;
+  std::vector<i_t> heuristic_num_launched_;
 
   omp_atomic_t<i_t> total_calls_ = 0;
 
@@ -56,14 +54,10 @@ class heuristic_manager_t {
                                         branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
                                         branch_and_bound_stats_t<i_t, f_t>& heuristic_stats);
 
-  // Returns std::nullopt if no heuristic is enabled in this phase.
-  std::optional<search_strategy_t> select_heuristic(
-    const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
-    heuristic_phase_t phase,
-    pcgenerator_t& rng);
-  void check_heuristic_phase(const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
-                             const simplex::mip_solution_t<i_t, f_t>& incumbent,
-                             omp_mutex_t& incumbent_mutex);
+  // Returns std::nullopt if no heuristic is enabled or every untried heuristic is still running.
+  search_strategy_t select_heuristic(const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
+                                     bool has_incumbent,
+                                     pcgenerator_t& rng);
 
   void update_stats(const heuristic_worker_t<i_t, f_t>* worker,
                     const heuristic_result_t<f_t>& result,

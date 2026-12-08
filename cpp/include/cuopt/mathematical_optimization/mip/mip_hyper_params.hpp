@@ -73,11 +73,11 @@ struct mip_hyper_params_t {
   //   U = unknown
   bool heuristic_show_type = false;
 
-  f_t heuristic_observation_decay  = 0.98;
-  f_t heuristic_cost_prior         = 1;
-  f_t heuristic_cost_count_prior   = 1;
-  f_t heuristic_reward_alpha_prior = 0.5;
-  f_t heuristic_reward_beta_prior  = 1.5;
+  f_t heuristic_observation_decay      = 0.995;
+  i_t heuristic_min_runs_per_heuristic = 2;
+
+  // Weight (in runs) of the reward prior, centred on the pooled success rate of all heuristics
+  f_t heuristic_reward_prior_strength = 2;
 
   // ---------------------------------------------------------------------------------------------
   // Branch-and-bound

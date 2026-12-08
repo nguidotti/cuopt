@@ -206,9 +206,11 @@ bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
   if (node_status == node_status_t::INTEGER_FEASIBLE) {
     improvement += bnb_ptr->set_solution_from_worker(
       worker->leaf_problem, leaf_obj, worker->leaf_solution.x, -1, worker->search_strategy);
-    DEBUG_SUBMIP("Found an integer-feasible solution with obj={:.4g}. upper_bound={:.4g}",
-                 leaf_obj,
-                 bnb_ptr->get_upper_bound())
+    DEBUG_SUBMIP(
+      "Found an integer-feasible solution with obj={:.4g}. upper_bound={:.4g}, improvement={:.4g}",
+      leaf_obj,
+      bnb_ptr->get_upper_bound(),
+      improvement)
     return false;
   }
 
@@ -277,6 +279,11 @@ heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
     heuristic_result = worker->dive(dfs_settings, bnb_stats, heuristic_stats);
     heuristic_result.cost += simplex_iter_used;
     heuristic_result.elapsed_time = toc(start_time);
+    DEBUG_SUBMIP("Quick DFS: fixing iters={}, cost={:.4e}, reward={:.4f}, start_gap={:.4g}",
+                 simplex_iter_used,
+                 heuristic_result.cost,
+                 heuristic_result.reward,
+                 worker->start_gap);
     return heuristic_result;
   }
 
@@ -539,6 +546,18 @@ heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
       std::isfinite(worker->start_gap) ? total_improvement / worker->start_gap : 1;
   }
   heuristic_result.elapsed_time = toc(start_time);
+
+  DEBUG_SUBMIP(
+    "Sub-MIP charge: effort_adjustment={:.4f}, submip iters={}, fixing iters={}, cost={:.4e}, "
+    "improvement={:.4g}, start_gap={:.4g}, reward={:.4f}",
+    effort_adjustment,
+    submip_iters,
+    simplex_iter_used,
+    heuristic_result.cost,
+    improvement.load(std::memory_order::relaxed),
+    worker->start_gap,
+    heuristic_result.reward);
+
   return heuristic_result;
 }
 

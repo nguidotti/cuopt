@@ -13,16 +13,12 @@
 
 namespace cuopt::mathematical_optimization::mip {
 
-enum heuristic_phase_t { HEURISTIC_FEASIBILITY_PHASE = 0, HEURISIC_IMPROVEMENT_PHASE = 1 };
-
 template <typename f_t>
 struct heuristic_result_t {
-  int64_t id              = 0;
-  bool success            = false;
-  f_t reward              = 0;
-  f_t cost                = 0;
-  f_t elapsed_time        = 0;
-  heuristic_phase_t phase = HEURISTIC_FEASIBILITY_PHASE;
+  int64_t id       = 0;
+  f_t reward       = 0;
+  f_t cost         = 0;
+  f_t elapsed_time = 0;
 };
 
 template <typename i_t, typename f_t>

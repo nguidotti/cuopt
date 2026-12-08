@@ -158,28 +158,6 @@ f_t sgn(f_t x)
   return x < 0 ? -1 : 1;
 }
 
-// Smallest nonzero |c_j| of the objective, or 0 if the objective is zero.
-template <typename f_t>
-f_t min_abs_nonzero_coeff(const std::vector<f_t>& objective)
-{
-  f_t min_abs = std::numeric_limits<f_t>::infinity();
-  for (f_t c : objective) {
-    if (c != 0) { min_abs = std::min(min_abs, std::abs(c)); }
-  }
-  return std::isfinite(min_abs) ? min_abs : 0;
-}
-
-// Largest |c_j| of the objective.
-template <typename f_t>
-f_t max_abs_coeff(const std::vector<f_t>& objective)
-{
-  f_t max_abs = 0;
-  for (f_t c : objective) {
-    max_abs = std::max(max_abs, std::abs(c));
-  }
-  return max_abs;
-}
-
 }  // namespace
 
 template <typename i_t, typename f_t>
@@ -202,9 +180,7 @@ branch_and_bound_t<i_t, f_t>::branch_and_bound_t(
     root_crossover_soln_(1, 1),
     seed_generator_(solver_settings.random_seed),
     pc_(1, solver_settings),
-    heuristic_manager_(solver_settings,
-                       min_abs_nonzero_coeff(user_problem.objective),
-                       max_abs_coeff(user_problem.objective)),
+    heuristic_manager_(solver_settings),
     solver_status_(mip_status_t::UNSET)
 {
   exploration_stats_.start_time = start_time;
@@ -499,12 +475,23 @@ f_t branch_and_bound_t<i_t, f_t>::set_solution_from_heuristics(const std::vector
     if (is_feasible) {
       std::lock_guard lock(mutex_upper_);
       if (accept_new_incumbent(obj)) {
-        f_t old_upper_bound = upper_bound_.fetch_min(obj, std::memory_order::relaxed);
+        f_t old_upper_bound     = upper_bound_.fetch_min(obj, std::memory_order::relaxed);
+        bool is_first_incumbent = !incumbent_.has_incumbent;
         incumbent_.set_incumbent_solution(obj, crushed_solution);
         if (obj < old_upper_bound) {
           improvement = old_upper_bound - obj;
           report_heuristic(obj, symbol);
+        } else {
+          settings_.log.debug_format(
+            "{} stored the incumbent vector without improving the upper bound. obj={:.10e}, "
+            "upper_bound={:.10e}",
+            symbol,
+            obj,
+            old_upper_bound);
         }
+
+        // The first incumbent always gets the full reward.
+        if (is_first_incumbent) { improvement = std::numeric_limits<f_t>::infinity(); }
       }
     } else {
       attempt_repair         = true;
@@ -926,6 +913,7 @@ f_t branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i_
 
   mutex_upper_.lock();
   if (accept_new_incumbent(leaf_objective)) {
+    bool is_first_incumbent = !incumbent_.has_incumbent;
     incumbent_.set_incumbent_solution(leaf_objective, sol.empty() ? leaf_solution : sol);
     f_t old_upper = upper_bound_.fetch_min(leaf_objective, std::memory_order::relaxed);
 
@@ -933,6 +921,9 @@ f_t branch_and_bound_t<i_t, f_t>::set_solution_from_worker(const lp_problem_t<i_
       feasible_solution_symbol(thread_type, settings_.mip_hyper_params.heuristic_show_type);
     report(lp, symbol, leaf_objective, get_lower_bound(), leaf_depth, 0);
     improvement = std::max<f_t>(old_upper - leaf_objective, 0);
+
+    // The first incumbent always gets the full reward.
+    if (is_first_incumbent) { improvement = std::numeric_limits<f_t>::infinity(); }
 
     if (settings_.solution_callback != nullptr) {
       std::vector<f_t> original_x;
