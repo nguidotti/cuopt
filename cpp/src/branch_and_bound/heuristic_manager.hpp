@@ -11,8 +11,6 @@
 #include <branch_and_bound/heuristic_worker.hpp>
 #include <branch_and_bound/lns.cuh>
 
-#include <optional>
-
 namespace cuopt::mathematical_optimization::mip {
 
 template <typename i_t, typename f_t>
@@ -41,7 +39,7 @@ class heuristic_manager_t {
   std::vector<f_t> reward_sum_on_failure_;
   std::vector<f_t> heuristic_cost_;
   std::vector<f_t> heuristic_num_calls_;
-  std::vector<i_t> heuristic_num_launched_;
+  std::vector<f_t> heuristic_num_launched_;
 
   omp_atomic_t<i_t> total_calls_ = 0;
 

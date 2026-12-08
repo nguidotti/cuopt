@@ -11,7 +11,7 @@
 
 #define CONTROLLER_VERBOSE true
 #if CONTROLLER_VERBOSE
-#define DEBUG_CONTROLLER(...) settings.log.print_format("[Controller]" __VA_ARGS__);
+#define DEBUG_CONTROLLER(...) settings.log.print_format("[Controller] " __VA_ARGS__);
 #else
 #define DEBUG_CONTROLLER(...)
 #endif
@@ -177,25 +177,30 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
     total_success += reward_sum_on_success_[k];
   }
 
-  i_t min_runs                     = settings.mip_hyper_params.heuristic_min_runs_per_heuristic;
   f_t prior_strength               = settings.mip_hyper_params.heuristic_reward_prior_strength;
   f_t pooled_rate                  = (total_success + 0.5) / (total_calls + 2);
   f_t reward_alpha_prior           = prior_strength * pooled_rate;
   f_t reward_beta_prior            = prior_strength * (1 - pooled_rate);
-  search_strategy_t best_heuristic = search_strategy_t::COEFFICIENT_DIVING;
+  search_strategy_t best_heuristic = heuristic_list.front();
+  search_strategy_t least_launched = heuristic_list.front();
   f_t best_score                   = -1;
 
   // Budgeted Thompson sampling
   for (search_strategy_t heuristic : heuristic_list) {
     i_t k = static_cast<i_t>(heuristic);
 
-    if (heuristic_num_launched_[k] < min_runs) {
+    if (heuristic_num_launched_[k] == 0) {
       best_heuristic = heuristic;
       best_score     = std::numeric_limits<f_t>::infinity();
       break;
     }
 
-    if (heuristic_num_calls_[k] == 0) { continue; }
+    if (heuristic_num_calls_[k] == 0) {
+      if (heuristic_num_launched_[k] < heuristic_num_launched_[static_cast<i_t>(least_launched)]) {
+        least_launched = heuristic;
+      }
+      continue;
+    }
 
     f_t cost_rate = rng.gamma(heuristic_num_calls_[k], std::max<f_t>(heuristic_cost_[k], 1));
     f_t reward    = rng.beta(reward_alpha_prior + reward_sum_on_success_[k],
@@ -208,6 +213,7 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
     }
   }
 
+  if (best_score < 0) { best_heuristic = least_launched; }
   ++heuristic_num_launched_[static_cast<i_t>(best_heuristic)];
   return best_heuristic;
 }
@@ -276,10 +282,6 @@ void heuristic_manager_t<i_t, f_t>::launch_heuristic_on_node(
     }
   }
 
-  stats_mutex_.lock();
-  --heuristic_num_launched_[static_cast<i_t>(heuristic)];
-  stats_mutex_.unlock();
-
   worker->set_active();
   worker->start_gap = bnb_ptr->get_upper_bound() - bnb_ptr->get_lower_bound();
   if (!settings.concurrent_halt) settings.concurrent_halt = bnb_ptr->get_node_halt_flag();
@@ -330,9 +332,9 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
   heuristic_num_calls_[k]   = heuristic_num_calls_[k] * decay + 1;
 
   DEBUG_CONTROLLER(
-    "{}: heuristic={}, reward={:.4e}, adjusted_reward={:.4e}, cost={:.4e}, start_gap={:.4g}, "
-    "time={:.2f}s, reward_sum_on_success={:.4e}, reward_sum_on_failure={:.4e}, "
-    "heuristic_cost={:.4e}, num_calls={:.4g}\n",
+    "{}: heuristic={}, reward={:.4g}, adjusted_reward={:.4g}, cost={:.4g}, start_gap={:.4g}, "
+    "time={:.2f}s, reward_sum_on_success={:.4g}, reward_sum_on_failure={:.4g}, "
+    "heuristic_cost={:.4g}, num_calls={:.4g}\n",
     result.id,
     search_strategy_to_string(worker->search_strategy),
     result.reward,
