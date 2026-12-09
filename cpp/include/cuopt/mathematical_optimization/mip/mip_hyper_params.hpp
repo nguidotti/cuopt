@@ -73,7 +73,7 @@ struct mip_hyper_params_t {
   //   U = unknown
   bool heuristic_show_type = false;
 
-  f_t heuristic_observation_decay = 0.995;
+  f_t heuristic_observation_decay = 0.99;
 
   // Weight (in runs) of the reward prior, centred on the pooled success rate of all heuristics
   f_t heuristic_reward_prior_strength = 2;

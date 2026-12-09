@@ -316,13 +316,20 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
 {
   std::lock_guard lock(stats_mutex_);
 
+  f_t decay = settings.mip_hyper_params.heuristic_observation_decay;
+  for (i_t k = 0; k < reward_sum_on_success_.size(); ++k) {
+    reward_sum_on_success_[k] *= decay;
+    reward_sum_on_failure_[k] *= decay;
+    heuristic_cost_[k] *= decay;
+    heuristic_num_calls_[k] *= decay;
+  }
+
   i_t k      = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
-  f_t decay  = settings.mip_hyper_params.heuristic_observation_decay;
   f_t reward = result.reward > 1e-6 ? std::min<f_t>(0.5 + 0.5 * result.reward, 1) : 0;
-  reward_sum_on_success_[k] = reward_sum_on_success_[k] * decay + reward;
-  reward_sum_on_failure_[k] = reward_sum_on_failure_[k] * decay + (1 - reward);
-  heuristic_cost_[k]        = heuristic_cost_[k] * decay + result.cost;
-  heuristic_num_calls_[k]   = heuristic_num_calls_[k] * decay + 1;
+  reward_sum_on_success_[k] += reward;
+  reward_sum_on_failure_[k] += 1 - reward;
+  heuristic_cost_[k] += result.cost;
+  heuristic_num_calls_[k] += 1;
 
   ++total_completed_;
   total_reward_on_success += reward;
