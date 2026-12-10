@@ -9,7 +9,7 @@
 #include <branch_and_bound/heuristic_manager.hpp>
 #include <mip_heuristics/mip_constants.hpp>
 
-#define CONTROLLER_VERBOSE true
+#define CONTROLLER_VERBOSE false
 #if CONTROLLER_VERBOSE
 #define DEBUG_CONTROLLER(...) settings.log.print_format("[Controller] " __VA_ARGS__);
 #else
