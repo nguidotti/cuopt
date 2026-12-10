@@ -50,13 +50,6 @@
 #include <utilities/scope_guard.hpp>
 #include <vector>
 
-#define SUBMIP_VERBOSE false
-#if SUBMIP_VERBOSE
-#define DEBUG_SUBMIP(fmt, ...) settings_.log.print_format(fmt, __VA_ARGS__);
-#else
-#define DEBUG_SUBMIP(fmt, ...)
-#endif
-
 namespace cuopt::mathematical_optimization::mip {
 
 using simplex::basis_update_mpf_t;
@@ -1860,7 +1853,6 @@ bool branch_and_bound_t<i_t, f_t>::launch_submip_worker(const std::vector<f_t>& 
   worker->leaf_problem.lower = original_lp_.lower;
   worker->leaf_problem.upper = original_lp_.upper;
   worker->leaf_solution.x    = sol;
-  worker->search_strategy    = use_rins ? search_strategy_t::RINS : search_strategy_t::RENS;
   worker->set_active();
 
   simplex_solver_settings_t<i_t, f_t> submip_settings = settings_;
@@ -1869,18 +1861,44 @@ bool branch_and_bound_t<i_t, f_t>::launch_submip_worker(const std::vector<f_t>& 
   if (use_mutation) {
     worker->search_strategy = search_strategy_t::MUTATION;
 #pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) firstprivate(worker)
-    mutation(worker, submip_settings);
+    {
+      mutation(worker, exploration_stats_, original_problem_, mutation_stats_, submip_settings);
+      submip_worker_pool_.return_worker_to_pool(worker);
+    }
     return true;
   }
 
+  if (use_rins) {
+    worker->search_strategy = search_strategy_t::RINS;
+    if (settings_.inside_submip) {
+      // LLVM libomp's GOMP compatibility path skips GCC's firstprivate copy
+      // function for included tasks.
+      rins(worker, exploration_stats_, original_problem_, rins_stats_, submip_settings);
+      submip_worker_pool_.return_worker_to_pool(worker);
+    } else {
+#pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) \
+  firstprivate(worker, submip_settings)
+      {
+        rins(worker, exploration_stats_, original_problem_, rins_stats_, submip_settings);
+        submip_worker_pool_.return_worker_to_pool(worker);
+      }
+    }
+    return true;
+  }
+
+  worker->search_strategy = search_strategy_t::RENS;
   if (settings_.inside_submip) {
     // LLVM libomp's GOMP compatibility path skips GCC's firstprivate copy
     // function for included tasks.
-    recursive_submip(worker, submip_settings);
+    rens(worker, exploration_stats_, original_problem_, rens_stats_, submip_settings);
+    submip_worker_pool_.return_worker_to_pool(worker);
   } else {
 #pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) \
   firstprivate(worker, submip_settings)
-    recursive_submip(worker, submip_settings);
+    {
+      rens(worker, exploration_stats_, original_problem_, rens_stats_, submip_settings);
+      submip_worker_pool_.return_worker_to_pool(worker);
+    }
   }
 
   return true;
@@ -1992,14 +2010,24 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
     if (settings_.inside_submip) {
       // LLVM libomp's GOMP compatibility path skips GCC's firstprivate copy
       // function for included tasks.
-      recursive_submip(worker, submip_settings);
+      if (use_rins) {
+        rins(worker, exploration_stats_, original_problem_, rins_stats_, submip_settings);
+      } else {
+        rens(worker, exploration_stats_, original_problem_, rens_stats_, submip_settings);
+      }
+      worker->cleanup();
     } else {
       ++current_heuristic->active_workers_;
       ++(*worker_count);
 #pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) \
   firstprivate(current_heuristic, worker_count, submip_settings) depend(out : *worker)
       {
-        recursive_submip(worker, submip_settings);
+        if (use_rins) {
+          rins(worker, exploration_stats_, original_problem_, rins_stats_, submip_settings);
+        } else {
+          rens(worker, exploration_stats_, original_problem_, rens_stats_, submip_settings);
+        }
+        worker->cleanup();
         --(*worker_count);
         --current_heuristic->active_workers_;
       }
@@ -2031,14 +2059,16 @@ void branch_and_bound_t<i_t, f_t>::launch_root_heuristics(
     if (settings_.inside_submip) {
       // LLVM libomp's GOMP compatibility path skips GCC's firstprivate copy
       // function for included tasks.
-      mutation(worker, submip_settings);
+      mutation(worker, exploration_stats_, original_problem_, mutation_stats_, submip_settings);
+      worker->cleanup();
     } else {
       ++current_heuristic->active_workers_;
       ++(*worker_count);
 #pragma omp task priority(CUOPT_DEFAULT_TASK_PRIORITY) affinity(worker) \
   firstprivate(current_heuristic, worker_count, submip_settings) depend(out : *worker)
       {
-        mutation(worker, submip_settings);
+        mutation(worker, exploration_stats_, original_problem_, mutation_stats_, submip_settings);
+        worker->cleanup();
         --(*worker_count);
         --current_heuristic->active_workers_;
       }
@@ -3483,18 +3513,6 @@ mip_status_t branch_and_bound_t<i_t, f_t>::solve(mip_solution_t<i_t, f_t>& solut
 
     if (!std::isfinite(lower_bound)) { lower_bound = search_tree_.root.lower_bound; }
   }
-
-  DEBUG_SUBMIP("RINS: success={}, infeasible={}, empty={}, calls={}",
-               rins_stats_.total_success.load(std::memory_order::relaxed),
-               rins_stats_.total_infeasible.load(std::memory_order::relaxed),
-               rins_stats_.total_empty.load(std::memory_order::relaxed),
-               rins_stats_.total_calls.load(std::memory_order::relaxed));
-
-  DEBUG_SUBMIP("RENS: success={}, infeasible={}, empty={}, calls={}",
-               rens_stats_.total_success.load(std::memory_order::relaxed),
-               rens_stats_.total_infeasible.load(std::memory_order::relaxed),
-               rens_stats_.total_empty.load(std::memory_order::relaxed),
-               rens_stats_.total_calls.load(std::memory_order::relaxed));
 
   set_final_solution(solution, lower_bound);
   return solver_status_;
