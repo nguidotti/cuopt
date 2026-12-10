@@ -37,12 +37,10 @@
 
 namespace cuopt::mathematical_optimization::mip {
 
-using simplex::compute_objective;
 using simplex::compute_user_objective;
 using simplex::crush_primal_solution;
 using simplex::lp_problem_t;
 using simplex::simplex_solver_settings_t;
-using simplex::uncrush_primal_solution;
 using simplex::user_problem_t;
 using simplex::variable_type_t;
 
@@ -218,36 +216,6 @@ bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
 }
 
 }  // namespace
-
-// We need to do this dance of uncrush methods since we are working on the presolved space of
-// the augmented system (structural + slack + cuts), while the `set_solution_from_heuristics`
-// expects a solution on the user space. So we go from presolved space -> augmented space ->
-// user space.
-template <typename i_t, typename f_t>
-bool branch_and_bound_t<i_t, f_t>::set_solution_from_submip(
-  const lp_problem_t<i_t, f_t>& lp,
-  const std::vector<f_t>& solution,
-  const third_party_presolve_t<i_t, f_t>& presolver,
-  search_strategy_t type)
-{
-  bool check_postsolve = false;
-  std::vector<f_t> leaf_sol;
-  presolver.uncrush_primal_solution(solution, leaf_sol, check_postsolve);
-  f_t obj = compute_objective(lp, leaf_sol);
-
-  std::vector<f_t> user_sol;
-  mutex_original_lp_.lock();
-  uncrush_primal_solution(original_problem_, lp, leaf_sol, user_sol);
-  mutex_original_lp_.unlock();
-
-  bool success = set_solution_from_heuristics(
-    user_sol, feasible_solution_symbol(type, settings_.mip_hyper_params.heuristic_show_type));
-  if (success) {
-    if (settings_.solution_callback != nullptr) { settings_.solution_callback(user_sol, obj); }
-  }
-
-  return success;
-}
 
 template <typename i_t, typename f_t>
 void solve_submip(heuristic_worker_t<i_t, f_t>* worker,
@@ -1004,12 +972,6 @@ void rens(heuristic_worker_t<i_t, f_t>* worker,
 }
 
 #ifdef DUAL_SIMPLEX_INSTANTIATE_DOUBLE
-
-template bool branch_and_bound_t<int, double>::set_solution_from_submip(
-  const lp_problem_t<int, double>& lp,
-  const std::vector<double>& solution,
-  const third_party_presolve_t<int, double>& presolver,
-  search_strategy_t type);
 
 template void solve_submip(heuristic_worker_t<int, double>* worker,
                            branch_and_bound_stats_t<int, double>& bnb_stats,
