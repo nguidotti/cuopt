@@ -483,8 +483,8 @@ void solve_submip(heuristic_worker_t<i_t, f_t>* worker,
 
   // Charge the sub-MIP work (tree + heuristics) to the parent, scaled by the size of the
   // presolved sub-MIP relative to the parent LP.
-  f_t submip_cols       = submip_bnb.original_lp_.num_cols;
-  f_t effort_adjustment = submip_cols / worker->leaf_problem.num_cols;
+  f_t submip_nnz        = submip_bnb.original_lp_.A.nnz();
+  f_t effort_adjustment = submip_nnz / worker->leaf_problem.A.nnz();
   int64_t submip_iters =
     submip_solution.simplex_iterations + submip_bnb.heuristic_stats_.total_simplex_iters;
   int64_t submip_nodes =
