@@ -363,6 +363,17 @@ bool domain_propagation_t<i_t, f_t>::propagate_full(
   for (i_t i = 0; i < lp.A.m; ++i) {
     queue_row(lp, i, settings.primal_tol);
   }
+
+  // Binaries already fixed in lp would otherwise never have their implications applied.
+  if (implied_bounds != nullptr || clique_table != nullptr) {
+    for (i_t j = 0; j < lp.num_cols; ++j) {
+      const f_t value = lp.lower[j];
+      if (var_types[j] == variable_type_t::INTEGER && value == lp.upper[j] &&
+          (value == 0 || value == 1)) {
+        var_queue_.push(j);
+      }
+    }
+  }
   return run_bound_propagation(Arow, var_types, settings, lp);
 }
 

@@ -5435,7 +5435,7 @@ node_status_t branch_and_bound_t<i_t, f_t>::solve_node_deterministic(
   lp_settings.set_log(false);
 
   const f_t cutoff          = compute_node_cutoff(worker.leaf_problem, worker.local_upper_bound);
-  lp_settings.cut_off       = cutoff + settings_.dual_tol;
+  lp_settings.cut_off       = cutoff;
   lp_settings.inside_mip    = 2;
   lp_settings.time_limit    = remaining_time;
   lp_settings.scale_columns = false;
@@ -5461,6 +5461,7 @@ node_status_t branch_and_bound_t<i_t, f_t>::solve_node_deterministic(
   }
 
   if (!feasible) {
+    worker.clock += worker.work_context.global_work_units_elapsed - work_units_at_start;
     node_ptr->lower_bound = worker.local_upper_bound;
     worker.record_infeasible(node_ptr);
     node_ptr->set_status(node_status_t::INFEASIBLE);
@@ -5471,6 +5472,7 @@ node_status_t branch_and_bound_t<i_t, f_t>::solve_node_deterministic(
   }
 
   if (is_cutoff) {
+    worker.clock += worker.work_context.global_work_units_elapsed - work_units_at_start;
     ++exploration_stats_.nodes_explored;
     --exploration_stats_.nodes_unexplored;
     deterministic_bfs_policy_t<i_t, f_t> policy{*this, worker};
@@ -6074,15 +6076,12 @@ void branch_and_bound_t<i_t, f_t>::deterministic_dive(
     // Setup LP settings
     simplex_solver_settings_t<i_t, f_t> lp_settings = settings_;
     lp_settings.set_log(false);
-    const f_t cutoff          = compute_node_cutoff(worker.leaf_problem, worker.local_upper_bound);
-    lp_settings.cut_off       = cutoff + settings_.dual_tol;
+    lp_settings.cut_off       = compute_node_cutoff(worker.leaf_problem, worker.local_upper_bound);
     lp_settings.inside_mip    = 2;
     lp_settings.time_limit    = remaining_time;
     lp_settings.scale_columns = false;
 
-    feasible = worker.update_variable_bounds(node_ptr, settings_) &&
-               worker.domain_propagation.propagate_objective(
-                 worker.Arow, worker.var_types, settings_, worker.leaf_problem, cutoff);
+    feasible = worker.update_variable_bounds(node_ptr, settings_);
 
     if (settings_.deterministic) {
       // TEMP APPROXIMATION;

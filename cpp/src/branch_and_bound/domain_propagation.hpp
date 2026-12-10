@@ -202,8 +202,9 @@ class domain_propagation_t {
   void update_activities(const simplex::lp_problem_t<i_t, f_t>& lp,
                          const bound_change_t<i_t, f_t>& bound_change);
 
-  // Recomputes all activities from the bounds in lp and propagates every row, tightening the bounds
-  // in place. Returns false if the propagation proves the problem infeasible.
+  // Recomputes all activities from the bounds in lp and propagates every row and the implications
+  // of every fixed binary, tightening the bounds in place. Returns false if the propagation proves
+  // the problem infeasible.
   bool propagate_full(const csr_matrix_t<i_t, f_t>& Arow,
                       const std::vector<simplex::variable_type_t>& var_types,
                       const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
