@@ -48,11 +48,12 @@ class heuristic_manager_t {
   // Enable farkas diving
   bool enable_farkas_diving_ = false;
 
-  heuristic_result_t<f_t> run_heuristic(const simplex::user_problem_t<i_t, f_t>& original_problem,
-                                        simplex::simplex_solver_settings_t<i_t, f_t> settings,
-                                        heuristic_worker_t<i_t, f_t>* worker,
-                                        branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                                        branch_and_bound_stats_t<i_t, f_t>& heuristic_stats);
+  heuristic_result_t<i_t, f_t> run_heuristic(
+    const simplex::user_problem_t<i_t, f_t>& original_problem,
+    simplex::simplex_solver_settings_t<i_t, f_t> settings,
+    heuristic_worker_t<i_t, f_t>* worker,
+    branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+    branch_and_bound_stats_t<i_t, f_t>& heuristic_stats);
 
   // Returns std::nullopt if no heuristic is enabled or every untried heuristic is still running.
   search_strategy_t select_heuristic(const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
@@ -60,7 +61,7 @@ class heuristic_manager_t {
                                      pcgenerator_t& rng);
 
   void update_stats(const heuristic_worker_t<i_t, f_t>* worker,
-                    const heuristic_result_t<f_t>& result,
+                    const heuristic_result_t<i_t, f_t>& result,
                     const simplex::simplex_solver_settings_t<i_t, f_t>& settings);
 };
 

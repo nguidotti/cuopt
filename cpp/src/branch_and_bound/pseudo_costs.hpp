@@ -140,7 +140,7 @@ class pseudo_costs_t {
     return *this;
   }
 
-  void update_pseudo_costs(mip_node_t<i_t, f_t>* node_ptr, f_t leaf_objective);
+  f_t update_pseudo_costs(mip_node_t<i_t, f_t>* node_ptr, f_t leaf_objective);
 
   void merge_updates(const std::vector<pseudo_cost_update_t<i_t, f_t>>& updates)
   {

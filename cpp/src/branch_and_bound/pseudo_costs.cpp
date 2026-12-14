@@ -1487,25 +1487,29 @@ f_t pseudo_costs_t<i_t, f_t>::calculate_pseudocost_score(i_t j,
 }
 
 template <typename i_t, typename f_t>
-void pseudo_costs_t<i_t, f_t>::update_pseudo_costs(mip_node_t<i_t, f_t>* node_ptr,
-                                                   f_t leaf_objective)
+f_t pseudo_costs_t<i_t, f_t>::update_pseudo_costs(mip_node_t<i_t, f_t>* node_ptr,
+                                                  f_t leaf_objective)
 {
   // The root node carries no branching decision (branch_var < 0), so there is no variable to
   // attribute the objective change to.
-  if (node_ptr->branch_var < 0) return;
+  if (node_ptr->branch_var < 0) return 0;
 
   const f_t change_in_obj = std::max(leaf_objective - node_ptr->lower_bound, 0.0);
   const f_t frac          = node_ptr->branch_dir == branch_direction_t::DOWN
                               ? node_ptr->fractional_val - std::floor(node_ptr->fractional_val)
                               : std::ceil(node_ptr->fractional_val) - node_ptr->fractional_val;
 
+  i_t num = 1;
+
   if (node_ptr->branch_dir == branch_direction_t::DOWN) {
     pseudo_cost_sum_down[node_ptr->branch_var] += change_in_obj / frac;
-    pseudo_cost_num_down[node_ptr->branch_var]++;
+    num = (++pseudo_cost_num_down[node_ptr->branch_var]);
   } else {
     pseudo_cost_sum_up[node_ptr->branch_var] += change_in_obj / frac;
-    pseudo_cost_num_up[node_ptr->branch_var]++;
+    num = (++pseudo_cost_num_up[node_ptr->branch_var]);
   }
+
+  return 1.0 / num;
 }
 
 template <typename i_t, typename f_t>

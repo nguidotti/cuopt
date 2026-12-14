@@ -173,6 +173,10 @@ bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
   simplex::logger_t log;
   log.log = false;
 
+  // These values are ignored since we are not branching on a single variable
+  f_t pseudocost_update_mean  = 0;
+  i_t pseudocost_update_count = 0;
+
   int64_t iter_offset =
     settings.inside_submip ? 0 : settings.mip_hyper_params.submip_iteration_limit_offset;
   int64_t simplex_iter       = bnb_stats.total_simplex_iters;
@@ -190,9 +194,15 @@ bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
   simplex::dual_status_t lp_status = worker->solve_node_lp(
     settings, node, stats, log, max_iter, bnb_stats.start_time, bnb_ptr->get_upper_bound());
 
-  f_t upper_bound = bnb_ptr->get_upper_bound();
-  node_status_t node_status =
-    worker->classify_node(node, lp_status, upper_bound, settings, fractional, leaf_obj);
+  f_t upper_bound           = bnb_ptr->get_upper_bound();
+  node_status_t node_status = worker->classify_node(node,
+                                                    lp_status,
+                                                    upper_bound,
+                                                    settings,
+                                                    fractional,
+                                                    leaf_obj,
+                                                    pseudocost_update_mean,
+                                                    pseudocost_update_count);
 
   if (node_status == node_status_t::INFEASIBLE || node_status == node_status_t::FATHOMED) {
     DEBUG_SUBMIP("Dual simplex returned {}. leaf_obj={:.4g}, upper_bound={:.4g}",
@@ -221,17 +231,17 @@ bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
 }  // namespace
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
-                                     branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                                     branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                                     const user_problem_t<i_t, f_t>& original_problem,
-                                     submip_manager_t<i_t, f_t>& submip_manager,
-                                     f_t fixrate,
-                                     int64_t simplex_iter_used,
-                                     double start_time,
-                                     simplex_solver_settings_t<i_t, f_t> settings)
+heuristic_result_t<i_t, f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
+                                          branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                          branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                          const user_problem_t<i_t, f_t>& original_problem,
+                                          submip_manager_t<i_t, f_t>& submip_manager,
+                                          f_t fixrate,
+                                          int64_t simplex_iter_used,
+                                          double start_time,
+                                          simplex_solver_settings_t<i_t, f_t> settings)
 {
-  heuristic_result_t<f_t> heuristic_result;
+  heuristic_result_t<i_t, f_t> heuristic_result;
   heuristic_result.cost = simplex_iter_used;
 
   f_t time_limit = settings.time_limit - toc(bnb_stats.start_time);
@@ -282,7 +292,7 @@ heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
     DEBUG_SUBMIP("Quick DFS: fixing iters={}, cost={:.4e}, reward={:.4f}, start_gap={:.4g}",
                  simplex_iter_used,
                  heuristic_result.cost,
-                 heuristic_result.reward,
+                 heuristic_result.closed_gap,
                  worker->start_gap);
     return heuristic_result;
   }
@@ -390,16 +400,11 @@ heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
   settings.heuristic_preemption_callback   = nullptr;
   settings.dual_simplex_objective_callback = nullptr;
   settings.set_simplex_solution_callback   = nullptr;
-  settings.solution_callback =
-    [bnb_ptr, &presolver, fixrate, &submip_stats, &improvement, worker](
-      const std::vector<f_t>& solution, f_t obj) {
-      f_t solution_improvement = bnb_ptr->set_solution_from_submip(
-        worker->leaf_problem, solution, presolver, worker->search_strategy);
-      if (solution_improvement > 0) {
-        improvement += solution_improvement;
-        submip_stats.save_success(fixrate);
-      }
-    };
+  settings.solution_callback               = [bnb_ptr, &presolver, &improvement, worker](
+                                 const std::vector<f_t>& solution, f_t obj) {
+    improvement += bnb_ptr->set_solution_from_submip(
+      worker->leaf_problem, solution, presolver, worker->search_strategy);
+  };
 
   DEBUG_SUBMIP("Sub-MIP: {} constraints, {} variables, {} nonzeros\n",
                submip_problem.num_rows,
@@ -528,22 +533,20 @@ heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
   heuristic_stats.total_simplex_iters += effort_adjustment * submip_iters;
   heuristic_stats.nodes_explored += effort_adjustment * submip_nodes;
   heuristic_result.cost += effort_adjustment * submip_iters;
+  heuristic_result.explored_nodes = submip_nodes;
 
   if (submip_status == mip_status_t::INFEASIBLE || submip_status == mip_status_t::UNBOUNDED) {
     submip_stats.save_infeasible(fixrate);
   } else if (submip_status != mip_status_t::NUMERICAL && submip_solution.has_incumbent) {
-    f_t solution_improvement = bnb_ptr->set_solution_from_submip(
+    improvement += bnb_ptr->set_solution_from_submip(
       worker->leaf_problem, submip_solution.x, presolver, worker->search_strategy);
-    if (solution_improvement > 0) {
-      improvement += solution_improvement;
-      submip_stats.save_success(fixrate);
-    }
   }
 
-  const f_t total_improvement = improvement;
-  if (total_improvement > 0) {
-    heuristic_result.reward =
-      std::isfinite(worker->start_gap) ? total_improvement / worker->start_gap : 1;
+  if (improvement > 0) {
+    heuristic_result.closed_gap =
+      std::isfinite(worker->start_gap) ? improvement / std::max(1E-6, worker->start_gap) : 1;
+    heuristic_result.success = heuristic_result.closed_gap > 1E-6;
+    submip_stats.save_success(fixrate);
   }
   heuristic_result.elapsed_time = toc(start_time);
 
@@ -556,18 +559,18 @@ heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
     heuristic_result.cost,
     improvement.load(std::memory_order::relaxed),
     worker->start_gap,
-    heuristic_result.reward);
+    heuristic_result.closed_gap);
 
   return heuristic_result;
 }
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> mutation(heuristic_worker_t<i_t, f_t>* worker,
-                                 branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                                 branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                                 const user_problem_t<i_t, f_t>& original_problem,
-                                 submip_manager_t<i_t, f_t>& submip_manager,
-                                 simplex_solver_settings_t<i_t, f_t> settings)
+heuristic_result_t<i_t, f_t> mutation(heuristic_worker_t<i_t, f_t>* worker,
+                                      branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                      branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                      const user_problem_t<i_t, f_t>& original_problem,
+                                      submip_manager_t<i_t, f_t>& submip_manager,
+                                      simplex_solver_settings_t<i_t, f_t> settings)
 {
   raft::common::nvtx::range scope("BB::mutation_thread");
   if (worker->orbital_fixing) { worker->orbital_fixing->disable(); }
@@ -640,15 +643,15 @@ heuristic_result_t<f_t> mutation(heuristic_worker_t<i_t, f_t>* worker,
                target_fixrate,
                toc(start_time));
 
-  heuristic_result_t<f_t> result = solve_submip(worker,
-                                                bnb_stats,
-                                                heuristic_stats,
-                                                original_problem,
-                                                submip_manager,
-                                                fixrate,
-                                                0,
-                                                start_time,
-                                                settings);
+  heuristic_result_t<i_t, f_t> result = solve_submip(worker,
+                                                     bnb_stats,
+                                                     heuristic_stats,
+                                                     original_problem,
+                                                     submip_manager,
+                                                     fixrate,
+                                                     0,
+                                                     start_time,
+                                                     settings);
 
   DEBUG_SUBMIP(
     "success={}, infeasible={}, calls={}, fixrate={:.4g} ({:.0f}/{}), max_fixrate={:.4g}\n",
@@ -664,12 +667,12 @@ heuristic_result_t<f_t> mutation(heuristic_worker_t<i_t, f_t>* worker,
 }
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> rins(heuristic_worker_t<i_t, f_t>* worker,
-                             branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                             branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                             const user_problem_t<i_t, f_t>& original_problem,
-                             submip_manager_t<i_t, f_t>& submip_manager,
-                             simplex_solver_settings_t<i_t, f_t> settings)
+heuristic_result_t<i_t, f_t> rins(heuristic_worker_t<i_t, f_t>* worker,
+                                  branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                  branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                  const user_problem_t<i_t, f_t>& original_problem,
+                                  submip_manager_t<i_t, f_t>& submip_manager,
+                                  simplex_solver_settings_t<i_t, f_t> settings)
 {
   raft::common::nvtx::range scope("BB::submip_thread");
   if (worker->orbital_fixing) { worker->orbital_fixing->disable(); }
@@ -843,7 +846,7 @@ heuristic_result_t<f_t> rins(heuristic_worker_t<i_t, f_t>* worker,
 
   heuristic_stats.total_simplex_iters += stats.total_simplex_iters;
 
-  heuristic_result_t<f_t> result;
+  heuristic_result_t<i_t, f_t> result;
   if (has_submip) {
     result = solve_submip(worker,
                           bnb_stats,
@@ -856,8 +859,9 @@ heuristic_result_t<f_t> rins(heuristic_worker_t<i_t, f_t>* worker,
                           settings);
   } else {
     if (lp_improvement > 0) {
-      result.reward =
-        std::isfinite(worker->start_gap) ? lp_improvement / worker->start_gap : 1;
+      result.closed_gap =
+        std::isfinite(worker->start_gap) ? lp_improvement / std::max(1E-6, worker->start_gap) : 1;
+      result.success = result.closed_gap > 1E-6;
     }
     result.cost         = stats.total_simplex_iters;
     result.elapsed_time = toc(start_time);
@@ -879,12 +883,12 @@ heuristic_result_t<f_t> rins(heuristic_worker_t<i_t, f_t>* worker,
 }
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> rens(heuristic_worker_t<i_t, f_t>* worker,
-                             branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                             branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                             const user_problem_t<i_t, f_t>& original_problem,
-                             submip_manager_t<i_t, f_t>& submip_manager,
-                             simplex_solver_settings_t<i_t, f_t> settings)
+heuristic_result_t<i_t, f_t> rens(heuristic_worker_t<i_t, f_t>* worker,
+                                  branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                  branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                  const user_problem_t<i_t, f_t>& original_problem,
+                                  submip_manager_t<i_t, f_t>& submip_manager,
+                                  simplex_solver_settings_t<i_t, f_t> settings)
 {
   raft::common::nvtx::range scope("BB::submip_thread");
   if (worker->orbital_fixing) { worker->orbital_fixing->disable(); }
@@ -1052,7 +1056,7 @@ heuristic_result_t<f_t> rens(heuristic_worker_t<i_t, f_t>* worker,
 
   heuristic_stats.total_simplex_iters += stats.total_simplex_iters;
 
-  heuristic_result_t<f_t> result;
+  heuristic_result_t<i_t, f_t> result;
   if (has_submip) {
     result = solve_submip(worker,
                           bnb_stats,
@@ -1065,8 +1069,9 @@ heuristic_result_t<f_t> rens(heuristic_worker_t<i_t, f_t>* worker,
                           settings);
   } else {
     if (lp_improvement > 0) {
-      result.reward =
-        std::isfinite(worker->start_gap) ? lp_improvement / worker->start_gap : 1;
+      result.closed_gap =
+        std::isfinite(worker->start_gap) ? lp_improvement / std::max(1E-6, worker->start_gap) : 1;
+      result.success = result.closed_gap > 1E-6;
     }
     result.cost         = stats.total_simplex_iters;
     result.elapsed_time = toc(start_time);
@@ -1089,7 +1094,7 @@ heuristic_result_t<f_t> rens(heuristic_worker_t<i_t, f_t>* worker,
 
 #ifdef DUAL_SIMPLEX_INSTANTIATE_DOUBLE
 
-template heuristic_result_t<double> solve_submip(
+template heuristic_result_t<int, double> solve_submip(
   heuristic_worker_t<int, double>* worker,
   branch_and_bound_stats_t<int, double>& bnb_stats,
   branch_and_bound_stats_t<int, double>& heuristic_stats,
@@ -1100,7 +1105,7 @@ template heuristic_result_t<double> solve_submip(
   double start_time,
   simplex_solver_settings_t<int, double> submip_settings);
 
-template heuristic_result_t<double> mutation(
+template heuristic_result_t<int, double> mutation(
   heuristic_worker_t<int, double>* worker,
   branch_and_bound_stats_t<int, double>& bnb_stats,
   branch_and_bound_stats_t<int, double>& heuristic_stats,
@@ -1108,19 +1113,21 @@ template heuristic_result_t<double> mutation(
   submip_manager_t<int, double>& submip_manager,
   simplex_solver_settings_t<int, double> submip_settings);
 
-template heuristic_result_t<double> rins(heuristic_worker_t<int, double>* worker,
-                                         branch_and_bound_stats_t<int, double>& bnb_stats,
-                                         branch_and_bound_stats_t<int, double>& heuristic_stats,
-                                         const user_problem_t<int, double>& original_problem,
-                                         submip_manager_t<int, double>& submip_manager,
-                                         simplex_solver_settings_t<int, double> settings);
+template heuristic_result_t<int, double> rins(
+  heuristic_worker_t<int, double>* worker,
+  branch_and_bound_stats_t<int, double>& bnb_stats,
+  branch_and_bound_stats_t<int, double>& heuristic_stats,
+  const user_problem_t<int, double>& original_problem,
+  submip_manager_t<int, double>& submip_manager,
+  simplex_solver_settings_t<int, double> settings);
 
-template heuristic_result_t<double> rens(heuristic_worker_t<int, double>* worker,
-                                         branch_and_bound_stats_t<int, double>& bnb_stats,
-                                         branch_and_bound_stats_t<int, double>& heuristic_stats,
-                                         const user_problem_t<int, double>& original_problem,
-                                         submip_manager_t<int, double>& submip_manager,
-                                         simplex_solver_settings_t<int, double> settings);
+template heuristic_result_t<int, double> rens(
+  heuristic_worker_t<int, double>* worker,
+  branch_and_bound_stats_t<int, double>& bnb_stats,
+  branch_and_bound_stats_t<int, double>& heuristic_stats,
+  const user_problem_t<int, double>& original_problem,
+  submip_manager_t<int, double>& submip_manager,
+  simplex_solver_settings_t<int, double> settings);
 
 #endif
 

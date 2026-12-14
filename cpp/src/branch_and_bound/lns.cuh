@@ -74,47 +74,48 @@ struct submip_manager_t {
 };
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
-                                     branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                                     branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                                     const simplex::user_problem_t<i_t, f_t>& original_problem,
-                                     submip_manager_t<i_t, f_t>& submip_manager,
-                                     f_t fixrate,
-                                     int64_t simplex_iter_used,
-                                     double start_time,
-                                     simplex::simplex_solver_settings_t<i_t, f_t> settings);
+heuristic_result_t<i_t, f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
+                                          branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                          branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                          const simplex::user_problem_t<i_t, f_t>& original_problem,
+                                          submip_manager_t<i_t, f_t>& submip_manager,
+                                          f_t fixrate,
+                                          int64_t simplex_iter_used,
+                                          double start_time,
+                                          simplex::simplex_solver_settings_t<i_t, f_t> settings);
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> mutation(heuristic_worker_t<i_t, f_t>* worker,
-                                 branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                                 branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                                 const simplex::user_problem_t<i_t, f_t>& original_problem,
-                                 submip_manager_t<i_t, f_t>& submip_manager,
-                                 simplex::simplex_solver_settings_t<i_t, f_t> settings);
+heuristic_result_t<i_t, f_t> mutation(heuristic_worker_t<i_t, f_t>* worker,
+                                      branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                      branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                      const simplex::user_problem_t<i_t, f_t>& original_problem,
+                                      submip_manager_t<i_t, f_t>& submip_manager,
+                                      simplex::simplex_solver_settings_t<i_t, f_t> settings);
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> rins(heuristic_worker_t<i_t, f_t>* worker,
-                             branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                             branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                             const simplex::user_problem_t<i_t, f_t>& original_problem,
-                             submip_manager_t<i_t, f_t>& submip_manager,
-                             simplex::simplex_solver_settings_t<i_t, f_t> settings);
+heuristic_result_t<i_t, f_t> rins(heuristic_worker_t<i_t, f_t>* worker,
+                                  branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                  branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                  const simplex::user_problem_t<i_t, f_t>& original_problem,
+                                  submip_manager_t<i_t, f_t>& submip_manager,
+                                  simplex::simplex_solver_settings_t<i_t, f_t> settings);
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> rens(heuristic_worker_t<i_t, f_t>* worker,
-                             branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                             branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                             const simplex::user_problem_t<i_t, f_t>& original_problem,
-                             submip_manager_t<i_t, f_t>& submip_manager,
-                             simplex::simplex_solver_settings_t<i_t, f_t> settings);
+heuristic_result_t<i_t, f_t> rens(heuristic_worker_t<i_t, f_t>* worker,
+                                  branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+                                  branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+                                  const simplex::user_problem_t<i_t, f_t>& original_problem,
+                                  submip_manager_t<i_t, f_t>& submip_manager,
+                                  simplex::simplex_solver_settings_t<i_t, f_t> settings);
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> recursive_submip(heuristic_worker_t<i_t, f_t>* worker,
-                                         branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
-                                         branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-                                         const simplex::user_problem_t<i_t, f_t>& original_problem,
-                                         submip_manager_t<i_t, f_t>& submip_manager,
-                                         simplex::simplex_solver_settings_t<i_t, f_t> settings)
+heuristic_result_t<i_t, f_t> recursive_submip(
+  heuristic_worker_t<i_t, f_t>* worker,
+  branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
+  branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
+  const simplex::user_problem_t<i_t, f_t>& original_problem,
+  submip_manager_t<i_t, f_t>& submip_manager,
+  simplex::simplex_solver_settings_t<i_t, f_t> settings)
 {
   if (worker->search_strategy == search_strategy_t::RINS) {
     return rins(worker, bnb_stats, heuristic_stats, original_problem, submip_manager, settings);

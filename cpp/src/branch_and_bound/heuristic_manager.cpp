@@ -9,7 +9,7 @@
 #include <branch_and_bound/heuristic_manager.hpp>
 #include <mip_heuristics/mip_constants.hpp>
 
-#define CONTROLLER_VERBOSE false
+#define CONTROLLER_VERBOSE true
 #if CONTROLLER_VERBOSE
 #define DEBUG_CONTROLLER(...) settings.log.print_format("[Controller] " __VA_ARGS__);
 #else
@@ -102,7 +102,7 @@ void heuristic_manager_t<i_t, f_t>::init(i_t num_workers, branch_and_bound_t<i_t
 }
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> heuristic_manager_t<i_t, f_t>::run_heuristic(
+heuristic_result_t<i_t, f_t> heuristic_manager_t<i_t, f_t>::run_heuristic(
   const simplex::user_problem_t<i_t, f_t>& original_problem,
   simplex::simplex_solver_settings_t<i_t, f_t> settings,
   heuristic_worker_t<i_t, f_t>* worker,
@@ -130,7 +130,7 @@ heuristic_result_t<f_t> heuristic_manager_t<i_t, f_t>::run_heuristic(
     case search_strategy_t::RENS: {
       // Since we pick a node from the heap, it is still unsolved. RINS/RENS requires
       // the solution vector to create the neighborhood.
-      heuristic_result_t<f_t> lp_result;
+      heuristic_result_t<i_t, f_t> lp_result;
       if (!worker->solve_start_lp(settings, bnb_stats, heuristic_stats, lp_result)) {
         return lp_result;
       }
@@ -140,7 +140,7 @@ heuristic_result_t<f_t> heuristic_manager_t<i_t, f_t>::run_heuristic(
       branch_and_bound_t<i_t, f_t>* bnb_ptr = worker->branch_and_bound_ptr;
       worker->reset_to_root(bnb_ptr->root_objective_, bnb_ptr->root_vstatus_);
 
-      heuristic_result_t<f_t> result = recursive_submip(
+      heuristic_result_t<i_t, f_t> result = recursive_submip(
         worker, bnb_stats, heuristic_stats, original_problem, submip_manager, settings);
       result.cost += lp_result.cost;
       result.elapsed_time += lp_result.elapsed_time;
@@ -289,7 +289,7 @@ void heuristic_manager_t<i_t, f_t>::launch_heuristic_on_node(
   }
 
   if (settings.inside_submip) {
-    heuristic_result_t<f_t> result =
+    heuristic_result_t<i_t, f_t> result =
       run_heuristic(original_problem, settings, worker, bnb_stats, heuristic_stats);
     result.id = id;
     update_stats(worker, result, settings);
@@ -299,7 +299,7 @@ void heuristic_manager_t<i_t, f_t>::launch_heuristic_on_node(
 #pragma omp task affinity(*worker) priority(CUOPT_DEFAULT_TASK_PRIORITY) default(none) \
   firstprivate(worker, settings, id) shared(original_problem, bnb_stats, heuristic_stats)
     {
-      heuristic_result_t<f_t> result =
+      heuristic_result_t<i_t, f_t> result =
         run_heuristic(original_problem, settings, worker, bnb_stats, heuristic_stats);
       result.id = id;
       update_stats(worker, result, settings);
@@ -311,12 +311,14 @@ void heuristic_manager_t<i_t, f_t>::launch_heuristic_on_node(
 template <typename i_t, typename f_t>
 void heuristic_manager_t<i_t, f_t>::update_stats(
   const heuristic_worker_t<i_t, f_t>* worker,
-  const heuristic_result_t<f_t>& result,
+  const heuristic_result_t<i_t, f_t>& result,
   const simplex::simplex_solver_settings_t<i_t, f_t>& settings)
 {
   std::lock_guard lock(stats_mutex_);
 
-  f_t decay = settings.mip_hyper_params.heuristic_observation_decay;
+  const mip_hyper_params_t<i_t, f_t>& params = settings.mip_hyper_params;
+
+  f_t decay = params.heuristic_observation_decay;
   for (i_t k = 0; k < reward_sum_on_success_.size(); ++k) {
     reward_sum_on_success_[k] *= decay;
     reward_sum_on_failure_[k] *= decay;
@@ -324,8 +326,11 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
     heuristic_num_calls_[k] *= decay;
   }
 
-  i_t k      = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
-  f_t reward = result.reward > 1e-6 ? std::min<f_t>(0.5 + 0.5 * result.reward, 1) : 0;
+  i_t k           = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
+  f_t reward_sol  = result.success ? params.heuristic_reward_sol_weight : 0;
+  f_t reward_gap  = params.heuristic_reward_gap_weight * result.closed_gap;
+  f_t reward_tree = params.heuristic_reward_tree_weight * result.pseudocost_update;
+  f_t reward      = reward_sol + reward_gap + reward_tree;
   reward_sum_on_success_[k] += reward;
   reward_sum_on_failure_[k] += 1 - reward;
   heuristic_cost_[k] += result.cost;
@@ -335,20 +340,30 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
   total_reward_on_success += reward;
 
   DEBUG_CONTROLLER(
-    "{}: heuristic={}, reward={:.4g}, adjusted_reward={:.4g}, cost={:.4g}, start_gap={:.4g}, "
-    "time={:.2f}s, reward_sum_on_success={:.4g}, reward_sum_on_failure={:.4g}, "
-    "heuristic_cost={:.4g}, num_calls={:.4g}\n",
+    "{}: heuristic={}, reward_sol={:.4g}, reward_gap={:.4g}, reward_tree={:.4g}, reward={:.4g}, "
+    "cost={:.4g}, start_gap={:.4g}, time={:.2f}s\n",
     result.id,
     search_strategy_to_string(worker->search_strategy),
-    result.reward,
+    reward_sol,
+    reward_gap,
+    reward_tree,
     reward,
     result.cost,
     worker->start_gap,
-    result.elapsed_time,
-    reward_sum_on_success_[k],
-    reward_sum_on_failure_[k],
-    heuristic_cost_[k],
-    heuristic_num_calls_[k])
+    result.elapsed_time)
+
+#if CONTROLLER_VERBOSE
+  for (i_t i = 0; i < reward_sum_on_success_.size(); ++i) {
+    DEBUG_CONTROLLER(
+      "{}: reward_sum_on_success={:.4g}, reward_sum_on_failure={:.4g}, cost={:.4g}, "
+      "num_calls={:.4g}",
+      i,
+      reward_sum_on_success_[i],
+      reward_sum_on_failure_[i],
+      heuristic_cost_[i],
+      heuristic_num_calls_[i]);
+  }
+#endif
 }
 
 #ifdef DUAL_SIMPLEX_INSTANTIATE_DOUBLE

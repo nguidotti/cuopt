@@ -26,7 +26,9 @@ node_status_t heuristic_worker_t<i_t, f_t>::classify_node(
   f_t upper_bound,
   const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
   std::vector<i_t>& fractional,
-  f_t& leaf_obj)
+  f_t& leaf_obj,
+  f_t& pseudocost_update_mean,
+  i_t& pseudocost_update_count)
 {
   if (lp_status == simplex::dual_status_t::DUAL_UNBOUNDED) { return node_status_t::INFEASIBLE; }
   if (lp_status != simplex::dual_status_t::OPTIMAL) { return node_status_t::FATHOMED; }
@@ -37,7 +39,12 @@ node_status_t heuristic_worker_t<i_t, f_t>::classify_node(
   leaf_obj = simplex::compute_objective(this->leaf_problem, this->leaf_solution.x);
 
   // The pseudocost update reads the lower bound inherited from the parent, so it must come first.
-  this->pseudo_costs.update_pseudo_costs(node_ptr, leaf_obj);
+  f_t update = this->pseudo_costs.update_pseudo_costs(node_ptr, leaf_obj);
+  if (update > 0) {
+    ++pseudocost_update_count;
+    pseudocost_update_mean += (update - pseudocost_update_mean) / pseudocost_update_count;
+  }
+
   node_ptr->lower_bound = leaf_obj;
   snap_to_lattice(this->leaf_problem, settings, node_ptr, leaf_obj);
 
@@ -49,7 +56,7 @@ node_status_t heuristic_worker_t<i_t, f_t>::classify_node(
 }
 
 template <typename i_t, typename f_t>
-heuristic_result_t<f_t> heuristic_worker_t<i_t, f_t>::dive(
+heuristic_result_t<i_t, f_t> heuristic_worker_t<i_t, f_t>::dive(
   const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
   const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
   branch_and_bound_stats_t<i_t, f_t>& heuristic_stats)
@@ -78,12 +85,14 @@ heuristic_result_t<f_t> heuristic_worker_t<i_t, f_t>::dive(
   stack.push_front(&dive_tree.root);
 
   branch_and_bound_stats_t<i_t, f_t> dive_stats;
-  f_t lower_bound = bnb_ptr->get_lower_bound();
-  f_t upper_bound = bnb_ptr->get_upper_bound();
-  f_t user_obj    = compute_user_objective(this->leaf_problem, upper_bound);
-  f_t user_lower  = compute_user_objective(this->leaf_problem, lower_bound);
-  f_t rel_gap     = user_relative_gap(user_obj, user_lower);
-  f_t abs_gap     = compute_user_abs_gap(this->leaf_problem, upper_bound, lower_bound);
+  f_t lower_bound             = bnb_ptr->get_lower_bound();
+  f_t upper_bound             = bnb_ptr->get_upper_bound();
+  f_t user_obj                = compute_user_objective(this->leaf_problem, upper_bound);
+  f_t user_lower              = compute_user_objective(this->leaf_problem, lower_bound);
+  f_t rel_gap                 = user_relative_gap(user_obj, user_lower);
+  f_t abs_gap                 = compute_user_abs_gap(this->leaf_problem, upper_bound, lower_bound);
+  f_t pseudocost_update_mean  = 0;
+  i_t pseudocost_update_count = 0;
 
   while (stack.size() > 0 && !bnb_ptr->has_solver_stopped() &&
          rel_gap > settings.relative_mip_gap_tol && abs_gap > settings.absolute_mip_gap_tol &&
@@ -131,8 +140,15 @@ heuristic_result_t<f_t> heuristic_worker_t<i_t, f_t>::dive(
     const i_t depth = node_ptr->depth;
     f_t leaf_obj;
     std::vector<i_t> fractional;
-    node_status_t node_status = classify_node(
-      node_ptr, lp_status, bnb_ptr->get_upper_bound(), settings, fractional, leaf_obj);
+    node_status_t node_status = classify_node(node_ptr,
+                                              lp_status,
+                                              bnb_ptr->get_upper_bound(),
+                                              settings,
+                                              fractional,
+                                              leaf_obj,
+                                              pseudocost_update_mean,
+                                              pseudocost_update_count);
+
     if (node_status == node_status_t::INTEGER_FEASIBLE) {
       improvement += bnb_ptr->set_solution_from_worker(this->leaf_problem,
                                                        leaf_obj,
@@ -188,14 +204,17 @@ heuristic_result_t<f_t> heuristic_worker_t<i_t, f_t>::dive(
   heuristic_stats.nodes_explored += dive_stats.nodes_explored;
   heuristic_stats.total_simplex_iters += dive_stats.total_simplex_iters;
 
-  f_t reward = 0;
+  f_t closed_gap = 0;
   if (improvement > 0) {
-    reward = std::isfinite(this->start_gap) ? improvement / this->start_gap : 1;
+    closed_gap = std::isfinite(this->start_gap) ? improvement / std::max(1E-6, this->start_gap) : 1;
   }
 
-  return {.reward       = reward,
-          .cost         = static_cast<f_t>(dive_stats.total_simplex_iters),
-          .elapsed_time = toc(start_time)};
+  return {.success           = closed_gap > 1E-6,
+          .closed_gap        = closed_gap,
+          .pseudocost_update = pseudocost_update_mean,
+          .cost              = static_cast<f_t>(dive_stats.total_simplex_iters),
+          .elapsed_time      = toc(start_time),
+          .explored_nodes    = static_cast<i_t>(dive_stats.nodes_explored)};
 }
 
 template <typename i_t, typename f_t>
@@ -203,7 +222,7 @@ bool heuristic_worker_t<i_t, f_t>::solve_start_lp(
   const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
   const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
   branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
-  heuristic_result_t<f_t>& result)
+  heuristic_result_t<i_t, f_t>& result)
 {
   f_t start_time                        = tic();
   branch_and_bound_t<i_t, f_t>* bnb_ptr = this->branch_and_bound_ptr;
@@ -237,10 +256,20 @@ bool heuristic_worker_t<i_t, f_t>::solve_start_lp(
   heuristic_stats.total_simplex_iters += lp_stats.total_simplex_iters;
   result.cost = lp_stats.total_simplex_iters;
 
+  // These values are ignored since only dives are rewarded for pseudocost updates
+  f_t pseudocost_update_mean  = 0;
+  i_t pseudocost_update_count = 0;
+
   std::vector<i_t> fractional;
   f_t leaf_obj;
-  node_status_t node_status =
-    classify_node(&this->start_node, lp_status, upper_bound, settings, fractional, leaf_obj);
+  node_status_t node_status = classify_node(&this->start_node,
+                                            lp_status,
+                                            upper_bound,
+                                            settings,
+                                            fractional,
+                                            leaf_obj,
+                                            pseudocost_update_mean,
+                                            pseudocost_update_count);
 
   if (node_status == node_status_t::INTEGER_FEASIBLE) {
     f_t improvement = bnb_ptr->set_solution_from_worker(this->leaf_problem,
@@ -249,7 +278,9 @@ bool heuristic_worker_t<i_t, f_t>::solve_start_lp(
                                                         this->start_node.depth,
                                                         this->search_strategy);
     if (improvement > 0) {
-      result.reward = std::isfinite(this->start_gap) ? improvement / this->start_gap : 1;
+      result.closed_gap =
+        std::isfinite(this->start_gap) ? improvement / std::max(1E-6, this->start_gap) : 1;
+      result.success = result.closed_gap > 1E-6;
     }
   }
 

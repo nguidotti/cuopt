@@ -418,7 +418,7 @@ class branch_and_bound_t {
     simplex::dual_status_t lp_status,
     simplex::logger_t& log);
 
-  friend heuristic_result_t<f_t> solve_submip<i_t, f_t>(
+  friend heuristic_result_t<i_t, f_t> solve_submip<i_t, f_t>(
     heuristic_worker_t<i_t, f_t>* worker,
     branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
     branch_and_bound_stats_t<i_t, f_t>& heuristic_stats,
