@@ -328,7 +328,7 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
 
   i_t k           = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
   f_t reward_sol  = result.success ? params.heuristic_reward_sol_weight : 0;
-  f_t reward_gap  = params.heuristic_reward_gap_weight * result.closed_gap;
+  f_t reward_gap  = params.heuristic_reward_gap_weight * std::clamp<f_t>(result.closed_gap, 0, 1);
   f_t reward_tree = params.heuristic_reward_tree_weight * result.pseudocost_update;
   f_t reward      = reward_sol + reward_gap + reward_tree;
   reward_sum_on_success_[k] += reward;
