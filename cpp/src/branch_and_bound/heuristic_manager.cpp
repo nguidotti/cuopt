@@ -11,7 +11,7 @@
 
 #include <cmath>
 
-#define CONTROLLER_VERBOSE true
+#define CONTROLLER_VERBOSE false
 #if CONTROLLER_VERBOSE
 #define DEBUG_CONTROLLER(...) settings.log.print_format("[Controller] " __VA_ARGS__);
 #else
