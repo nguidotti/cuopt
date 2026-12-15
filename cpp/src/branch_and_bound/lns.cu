@@ -308,7 +308,8 @@ heuristic_result_t<i_t, f_t> solve_submip(heuristic_worker_t<i_t, f_t>* worker,
     std::max(settings.num_threads * settings.mip_hyper_params.bnb_bfs_workers_ratio, 1.0);
   i_t thread_adjust   = std::max(1, num_bfs_workers / 4);
   i_t node_offset     = settings.mip_hyper_params.submip_node_limit_offset;
-  settings.node_limit = node_offset + explored / (20 * thread_adjust);
+  i_t node_cap        = settings.mip_hyper_params.submip_max_nodes;
+  settings.node_limit = std::min(node_offset + explored / (20 * thread_adjust), node_cap);
 
   // Add offset only on the top call, we want number of simplex iteration to decay
   // as we go down the recursion to avoid spending too much time in the deeper levels.

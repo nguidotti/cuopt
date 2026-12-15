@@ -169,10 +169,6 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
 
   std::lock_guard lock(stats_mutex_);
 
-  f_t prior_strength               = settings.mip_hyper_params.heuristic_reward_prior_strength;
-  f_t pooled_rate                  = (total_reward_on_success + 0.5) / (total_completed_ + 2);
-  f_t reward_alpha_prior           = prior_strength * pooled_rate;
-  f_t reward_beta_prior            = prior_strength * (1 - pooled_rate);
   search_strategy_t best_heuristic = heuristic_list.front();
   search_strategy_t least_launched = heuristic_list.front();
   f_t best_score                   = -std::numeric_limits<f_t>::infinity();
@@ -196,8 +192,9 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
 
     // Score in log space: log(reward) + log(cost_rate)
     f_t cost_rate  = rng.gamma(heuristic_num_calls_[k], std::max<f_t>(heuristic_cost_[k], 1));
-    f_t log_reward = rng.log_beta(reward_alpha_prior + reward_sum_on_success_[k],
-                                  reward_beta_prior + reward_sum_on_failure_[k]);
+    f_t alpha      = 1 + reward_sum_on_success_[k];
+    f_t beta       = 1 + reward_sum_on_failure_[k];
+    f_t log_reward = rng.log_beta(alpha, beta);
     f_t score      = log_reward + std::log(cost_rate);
 
     if (score > best_score) {
@@ -338,13 +335,10 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
   heuristic_cost_[k] += result.cost;
   heuristic_num_calls_[k] += 1;
 
-  ++total_completed_;
-  total_reward_on_success += reward;
-
   DEBUG_CONTROLLER(
     "{}: heuristic={}, reward_sol={:.4g}, reward_gap={:.4g}, reward_tree={:.4g}, reward={:.4g}, "
     "pseudocost_update_sum={:.4g}, max_pseudocost_update_sum={:.4g}, cost={:.4g}, "
-    "start_gap={:.4g}, time={:.2f}s\n",
+    "nodes_explored={}, start_gap={:.4g}, time={:.2f}s\n",
     result.id,
     search_strategy_to_string(worker->search_strategy),
     reward_sol,
@@ -354,6 +348,7 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
     result.pseudocost_update_sum,
     max_pseudocost_update_sum_,
     result.cost,
+    result.explored_nodes,
     worker->start_gap,
     result.elapsed_time)
 

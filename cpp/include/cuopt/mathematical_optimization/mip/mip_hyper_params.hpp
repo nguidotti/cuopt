@@ -73,11 +73,7 @@ struct mip_hyper_params_t {
   //   U = unknown
   bool heuristic_show_type = false;
 
-  f_t heuristic_observation_decay = 0.99;
-
-  // Weight (in runs) of the reward prior, centred on the pooled success rate of all heuristics
-  f_t heuristic_reward_prior_strength = 2;
-
+  f_t heuristic_observation_decay  = 0.99;
   f_t heuristic_reward_sol_weight  = 0.4;
   f_t heuristic_reward_gap_weight  = 0.4;
   f_t heuristic_reward_tree_weight = 0.2;
@@ -166,6 +162,9 @@ struct mip_hyper_params_t {
 
   // The base node limit for the sub-MIP
   i_t submip_node_limit_offset = 200;
+
+  // Maximum number of nodes allowed for a sub-MIP to explore
+  i_t submip_max_nodes = 5000;
 
   // The base iteration limit for the sub-MIP
   i_t submip_iteration_limit_offset = 10000;

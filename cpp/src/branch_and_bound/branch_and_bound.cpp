@@ -1441,14 +1441,16 @@ void branch_and_bound_t<i_t, f_t>::plunge_with(bfs_worker_t<i_t, f_t>* worker,
     if (worker->worker_id == 0) { repair_heuristic_solutions(); }
 
     if (!settings_.inside_submip || launch_heuristics) {
-      heuristic_manager_.launch_heuristic_on_node(worker,
-                                                  original_problem_,
-                                                  incumbent_,
-                                                  mutex_upper_,
-                                                  settings_,
-                                                  exploration_stats_,
-                                                  heuristic_stats_);
-      launch_heuristics = false;
+      if (worker->node_queue.diving_queue_size() > 0 && heuristic_manager_.has_idle_worker()) {
+        heuristic_manager_.launch_heuristic_on_node(worker,
+                                                    original_problem_,
+                                                    incumbent_,
+                                                    mutex_upper_,
+                                                    settings_,
+                                                    exploration_stats_,
+                                                    heuristic_stats_);
+        launch_heuristics = false;
+      }
     }
 
     if (bfs_worker_pool_.num_idle() > 0 && worker->node_queue.best_first_queue_size() > 0) {

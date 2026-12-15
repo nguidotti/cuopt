@@ -18,6 +18,8 @@ class heuristic_manager_t {
  public:
   explicit heuristic_manager_t(const simplex::simplex_solver_settings_t<i_t, f_t>& settings);
 
+  bool has_idle_worker() const { return worker_pool_.num_idle() > 0; }
+
   void launch_heuristic_on_node(bfs_worker_t<i_t, f_t>* bfs_worker,
                                 const simplex::user_problem_t<i_t, f_t>& original_problem,
                                 const simplex::mip_solution_t<i_t, f_t>& incumbent,
@@ -42,8 +44,6 @@ class heuristic_manager_t {
   std::vector<f_t> heuristic_num_launched_;
 
   omp_atomic_t<i_t> total_calls_ = 0;
-  f_t total_reward_on_success    = 0;  // Accumulate the rewards without decay
-  f_t total_completed_           = 0;  // Count the number of completed runs
   f_t max_pseudocost_update_sum_ = 1;
 
   // Enable farkas diving
