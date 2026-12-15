@@ -60,8 +60,6 @@ heuristic_manager_t<i_t, f_t>::heuristic_manager_t(
 {
   reward_sum_on_success_.assign(num_search_strategies, 0);
   reward_sum_on_failure_.assign(num_search_strategies, 0);
-  heuristic_cost_.assign(num_search_strategies, 0);
-  heuristic_num_calls_.assign(num_search_strategies, 0);
   heuristic_num_launched_.assign(num_search_strategies, 0);
   heuristic_total_cost_.assign(num_search_strategies, 0);
   heuristic_total_runs_.assign(num_search_strategies, 0);
