@@ -9,6 +9,8 @@
 #include <branch_and_bound/heuristic_manager.hpp>
 #include <mip_heuristics/mip_constants.hpp>
 
+#include <cmath>
+
 #define CONTROLLER_VERBOSE true
 #if CONTROLLER_VERBOSE
 #define DEBUG_CONTROLLER(...) settings.log.print_format("[Controller] " __VA_ARGS__);
@@ -315,13 +317,24 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
 
   const mip_hyper_params_t<i_t, f_t>& params = settings.mip_hyper_params;
 
-  f_t decay = params.heuristic_observation_decay;
-  for (i_t k = 0; k < reward_sum_on_success_.size(); ++k) {
-    reward_sum_on_success_[k] *= decay;
-    reward_sum_on_failure_[k] *= decay;
+  i_t k = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
+  heuristic_total_cost_[k] += result.cost;
+  heuristic_total_runs_[k] += 1;
+
+  // Decay by the work of this run relative to an average run of the costliest heuristic
+  f_t max_avg_cost = 0;
+  for (i_t j = 0; j < heuristic_total_runs_.size(); ++j) {
+    if (heuristic_total_runs_[j] > 0) {
+      max_avg_cost = std::max(max_avg_cost, heuristic_total_cost_[j] / heuristic_total_runs_[j]);
+    }
+  }
+  f_t work  = max_avg_cost > 0 ? std::min<f_t>(result.cost / max_avg_cost, 1) : 1;
+  f_t decay = std::pow(params.heuristic_observation_decay, work);
+  for (i_t j = 0; j < reward_sum_on_success_.size(); ++j) {
+    reward_sum_on_success_[j] *= decay;
+    reward_sum_on_failure_[j] *= decay;
   }
 
-  i_t k          = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
   f_t reward_sol = result.success ? params.heuristic_reward_sol_weight : 0;
   f_t reward_gap = params.heuristic_reward_gap_weight * std::clamp<f_t>(result.closed_gap, 0, 1);
   max_pseudocost_update_sum_ = std::max(max_pseudocost_update_sum_, result.pseudocost_update_sum);
@@ -330,8 +343,6 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
   f_t reward = reward_sol + reward_gap + reward_tree;
   reward_sum_on_success_[k] += reward;
   reward_sum_on_failure_[k] += 1 - reward;
-  heuristic_total_cost_[k] += result.cost;
-  heuristic_total_runs_[k] += 1;
 
   DEBUG_CONTROLLER(
     "{}: heuristic={}, reward_sol={:.4g}, reward_gap={:.4g}, reward_tree={:.4g}, reward={:.4g}, "
