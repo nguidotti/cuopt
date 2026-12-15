@@ -15,13 +15,13 @@ namespace cuopt::mathematical_optimization::mip {
 
 template <typename i_t, typename f_t>
 struct heuristic_result_t {
-  int64_t id            = 0;
-  bool success          = false;
-  f_t closed_gap        = 0;
-  f_t pseudocost_update = 0;
-  f_t cost              = 0;
-  f_t elapsed_time      = 0;
-  i_t explored_nodes    = 0;
+  int64_t id                = 0;
+  bool success              = false;
+  f_t closed_gap            = 0;
+  f_t pseudocost_update_sum = 0;
+  f_t cost                  = 0;
+  f_t elapsed_time          = 0;
+  i_t explored_nodes        = 0;
 };
 
 template <typename i_t, typename f_t>
@@ -93,8 +93,7 @@ class heuristic_worker_t : public branch_and_bound_worker_t<i_t, f_t> {
                               const simplex::simplex_solver_settings_t<i_t, f_t>& settings,
                               std::vector<i_t>& fractional,
                               f_t& leaf_obj,
-                              f_t& pseudocost_update_mean,
-                              i_t& pseudocost_update_count);
+                              f_t& pseudocost_update_sum);
 
   branch_variable_t<i_t> select_branch_variable(
     const std::vector<i_t>& fractional,

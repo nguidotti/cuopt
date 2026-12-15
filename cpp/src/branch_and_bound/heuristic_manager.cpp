@@ -326,11 +326,13 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
     heuristic_num_calls_[k] *= decay;
   }
 
-  i_t k           = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
-  f_t reward_sol  = result.success ? params.heuristic_reward_sol_weight : 0;
-  f_t reward_gap  = params.heuristic_reward_gap_weight * std::clamp<f_t>(result.closed_gap, 0, 1);
-  f_t reward_tree = params.heuristic_reward_tree_weight * result.pseudocost_update;
-  f_t reward      = reward_sol + reward_gap + reward_tree;
+  i_t k          = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
+  f_t reward_sol = result.success ? params.heuristic_reward_sol_weight : 0;
+  f_t reward_gap = params.heuristic_reward_gap_weight * std::clamp<f_t>(result.closed_gap, 0, 1);
+  max_pseudocost_update_sum_ = std::max(max_pseudocost_update_sum_, result.pseudocost_update_sum);
+  f_t reward_tree =
+    params.heuristic_reward_tree_weight * result.pseudocost_update_sum / max_pseudocost_update_sum_;
+  f_t reward = reward_sol + reward_gap + reward_tree;
   reward_sum_on_success_[k] += reward;
   reward_sum_on_failure_[k] += 1 - reward;
   heuristic_cost_[k] += result.cost;
@@ -341,13 +343,16 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
 
   DEBUG_CONTROLLER(
     "{}: heuristic={}, reward_sol={:.4g}, reward_gap={:.4g}, reward_tree={:.4g}, reward={:.4g}, "
-    "cost={:.4g}, start_gap={:.4g}, time={:.2f}s\n",
+    "pseudocost_update_sum={:.4g}, max_pseudocost_update_sum={:.4g}, cost={:.4g}, "
+    "start_gap={:.4g}, time={:.2f}s\n",
     result.id,
     search_strategy_to_string(worker->search_strategy),
     reward_sol,
     reward_gap,
     reward_tree,
     reward,
+    result.pseudocost_update_sum,
+    max_pseudocost_update_sum_,
     result.cost,
     worker->start_gap,
     result.elapsed_time)

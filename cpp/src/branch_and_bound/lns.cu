@@ -174,8 +174,7 @@ bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
   log.log = false;
 
   // These values are ignored since we are not branching on a single variable
-  f_t pseudocost_update_mean  = 0;
-  i_t pseudocost_update_count = 0;
+  f_t pseudocost_update_sum = 0;
 
   int64_t iter_offset =
     settings.inside_submip ? 0 : settings.mip_hyper_params.submip_iteration_limit_offset;
@@ -195,14 +194,8 @@ bool solve_lp(const branch_and_bound_stats_t<i_t, f_t>& bnb_stats,
     settings, node, stats, log, max_iter, bnb_stats.start_time, bnb_ptr->get_upper_bound());
 
   f_t upper_bound           = bnb_ptr->get_upper_bound();
-  node_status_t node_status = worker->classify_node(node,
-                                                    lp_status,
-                                                    upper_bound,
-                                                    settings,
-                                                    fractional,
-                                                    leaf_obj,
-                                                    pseudocost_update_mean,
-                                                    pseudocost_update_count);
+  node_status_t node_status = worker->classify_node(
+    node, lp_status, upper_bound, settings, fractional, leaf_obj, pseudocost_update_sum);
 
   if (node_status == node_status_t::INFEASIBLE || node_status == node_status_t::FATHOMED) {
     DEBUG_SUBMIP("Dual simplex returned {}. leaf_obj={:.4g}, upper_bound={:.4g}",
