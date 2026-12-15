@@ -146,12 +146,19 @@
 /* @brief Show per-strategy diving/sub-MIP/FJ symbol in logs instead of a generic 'D'/'S'/'H' */
 #define CUOPT_MIP_HYPER_HEURISTIC_SHOW_TYPE "mip_hyper_heuristic_show_type"
 
+/* @brief CPU heuristic controller (Thompson sampling over dives and sub-MIPs) hyper-parameters */
+#define CUOPT_MIP_HYPER_HEURISTIC_OBSERVATION_DECAY  "mip_hyper_heuristic_observation_decay"
+#define CUOPT_MIP_HYPER_HEURISTIC_REWARD_SOL_WEIGHT  "mip_hyper_heuristic_reward_sol_weight"
+#define CUOPT_MIP_HYPER_HEURISTIC_REWARD_GAP_WEIGHT  "mip_hyper_heuristic_reward_gap_weight"
+#define CUOPT_MIP_HYPER_HEURISTIC_REWARD_TREE_WEIGHT "mip_hyper_heuristic_reward_tree_weight"
+
 /* @brief Recursive sub-MIP (RINS) hyper-parameters */
 #define CUOPT_MIP_HYPER_SUBMIP_BASE_TARGET_FIXRATE    "mip_hyper_submip_base_target_fixrate"
 #define CUOPT_MIP_HYPER_SUBMIP_MIN_FIXRATE            "mip_hyper_submip_min_fixrate"
 #define CUOPT_MIP_HYPER_SUBMIP_MIN_FIXRATE_CAP        "mip_hyper_submip_min_fixrate_cap"
 #define CUOPT_MIP_HYPER_SUBMIP_TARGET_MIP_GAP         "mip_hyper_submip_target_mip_gap"
 #define CUOPT_MIP_HYPER_SUBMIP_NODE_LIMIT_OFFSET      "mip_hyper_submip_node_limit_offset"
+#define CUOPT_MIP_HYPER_SUBMIP_MAX_NODES              "mip_hyper_submip_max_nodes"
 #define CUOPT_MIP_HYPER_SUBMIP_ITERATION_LIMIT_OFFSET "mip_hyper_submip_iteration_limit_offset"
 #define CUOPT_MIP_HYPER_SUBMIP_MAX_LEVEL              "mip_hyper_submip_max_level"
 #define CUOPT_MIP_HYPER_SUBMIP_ITERATION_LIMIT_RATIO  "mip_hyper_submip_iteration_limit_ratio"

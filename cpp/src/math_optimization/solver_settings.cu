@@ -157,6 +157,11 @@ solver_settings_t<i_t, f_t>::solver_settings_t() : pdlp_settings(), mip_settings
     {CUOPT_MIP_SEMICONTINUOUS_BIG_M, &mip_settings.semi_continuous_big_m, f_t(1.0), std::numeric_limits<f_t>::infinity(), f_t(1e10), "big-M value for semi-continuous variables with no finite upper bound"},
     // Diving heuristic hyper-parameters (hidden from default --help: name contains "hyper_")
     {CUOPT_MIP_HYPER_DIVING_ITERATION_LIMIT_FACTOR, &mip_settings.mip_hyper_params.diving_iteration_limit_factor, f_t(0.0), f_t(1.0), f_t(0.05), "fraction of best-first iterations allowed per dive"},
+    // CPU heuristic controller hyper-parameters (hidden from default --help: name contains "hyper_")
+    {CUOPT_MIP_HYPER_HEURISTIC_OBSERVATION_DECAY, &mip_settings.mip_hyper_params.heuristic_observation_decay, f_t(0.0), f_t(1.0), f_t(0.995), "decay of the controller's reward sums per run of the costliest heuristic's average cost (1 = no decay)"},
+    {CUOPT_MIP_HYPER_HEURISTIC_REWARD_SOL_WEIGHT, &mip_settings.mip_hyper_params.heuristic_reward_sol_weight, f_t(0.0), f_t(1.0), f_t(0.4), "controller reward for a heuristic run that finds an improving solution"},
+    {CUOPT_MIP_HYPER_HEURISTIC_REWARD_GAP_WEIGHT, &mip_settings.mip_hyper_params.heuristic_reward_gap_weight, f_t(0.0), f_t(1.0), f_t(0.4), "controller reward weight of the share of the primal gap a heuristic run closes"},
+    {CUOPT_MIP_HYPER_HEURISTIC_REWARD_TREE_WEIGHT, &mip_settings.mip_hyper_params.heuristic_reward_tree_weight, f_t(0.0), f_t(1.0), f_t(0.2), "controller reward weight of a dive's pseudocost updates"},
     // Recursive sub-MIP (RINS) hyper-parameters (hidden from default --help: name contains "hyper_")
     {CUOPT_MIP_HYPER_SUBMIP_BASE_TARGET_FIXRATE, &mip_settings.mip_hyper_params.submip_base_target_fixrate, f_t(0.0), f_t(1.0), f_t(0.6), "base target fix rate for the RINS neighbourhood"},
     {CUOPT_MIP_HYPER_SUBMIP_MIN_FIXRATE, &mip_settings.mip_hyper_params.submip_min_fixrate, f_t(0.0), f_t(1.0), f_t(0.25), "minimum fix rate for accepting the RINS neighbourhood"},
@@ -250,6 +255,7 @@ solver_settings_t<i_t, f_t>::solver_settings_t() : pdlp_settings(), mip_settings
     {CUOPT_MIP_HYPER_DIVING_BACKTRACK_LIMIT, &mip_settings.mip_hyper_params.diving_backtrack_limit, 0, std::numeric_limits<int16_t>::max(), 5, "maximum backtracking allowed per dive"},
     // Recursive sub-MIP (RINS) hyper-parameters (hidden from default --help: name contains "hyper_")
     {CUOPT_MIP_HYPER_SUBMIP_NODE_LIMIT_OFFSET, &mip_settings.mip_hyper_params.submip_node_limit_offset, 0, std::numeric_limits<i_t>::max(), 200, "base node limit for the sub-MIP"},
+    {CUOPT_MIP_HYPER_SUBMIP_MAX_NODES, &mip_settings.mip_hyper_params.submip_max_nodes, 0, std::numeric_limits<i_t>::max(), 5000, "maximum nodes a sub-MIP may explore"},
     {CUOPT_MIP_HYPER_SUBMIP_ITERATION_LIMIT_OFFSET, &mip_settings.mip_hyper_params.submip_iteration_limit_offset, 0, std::numeric_limits<i_t>::max(), 10000, "base sub-MIP simplex-iteration limit for root heuristics"},
     {CUOPT_MIP_HYPER_SUBMIP_MAX_LEVEL, &mip_settings.mip_hyper_params.submip_max_level, 0, std::numeric_limits<i_t>::max(), 10, "maximum sub-MIP recursion level"},
     // Branch-and-bound hyper-parameters (hidden from default --help: name contains "hyper_")
