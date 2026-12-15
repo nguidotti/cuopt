@@ -39,9 +39,11 @@ class heuristic_manager_t {
   omp_mutex_t stats_mutex_;
   std::vector<f_t> reward_sum_on_success_;
   std::vector<f_t> reward_sum_on_failure_;
-  std::vector<f_t> heuristic_cost_;
-  std::vector<f_t> heuristic_num_calls_;
   std::vector<f_t> heuristic_num_launched_;
+
+  // Undecayed totals, giving the average cost per run used as the prior of the cost estimate
+  std::vector<f_t> heuristic_total_cost_;
+  std::vector<f_t> heuristic_total_runs_;
 
   omp_atomic_t<i_t> total_calls_ = 0;
   f_t max_pseudocost_update_sum_ = 1;

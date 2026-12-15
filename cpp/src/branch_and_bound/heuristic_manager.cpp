@@ -63,6 +63,8 @@ heuristic_manager_t<i_t, f_t>::heuristic_manager_t(
   heuristic_cost_.assign(num_search_strategies, 0);
   heuristic_num_calls_.assign(num_search_strategies, 0);
   heuristic_num_launched_.assign(num_search_strategies, 0);
+  heuristic_total_cost_.assign(num_search_strategies, 0);
+  heuristic_total_runs_.assign(num_search_strategies, 0);
 }
 
 template <typename i_t, typename f_t>
@@ -183,19 +185,19 @@ search_strategy_t heuristic_manager_t<i_t, f_t>::select_heuristic(
       break;
     }
 
-    if (heuristic_num_calls_[k] == 0) {
+    if (heuristic_total_runs_[k] == 0) {
       if (heuristic_num_launched_[k] < heuristic_num_launched_[static_cast<i_t>(least_launched)]) {
         least_launched = heuristic;
       }
       continue;
     }
 
-    // Score in log space: log(reward) + log(cost_rate)
-    f_t cost_rate  = rng.gamma(heuristic_num_calls_[k], std::max<f_t>(heuristic_cost_[k], 1));
-    f_t alpha      = 1 + reward_sum_on_success_[k];
-    f_t beta       = 1 + reward_sum_on_failure_[k];
+    // The reward uses the Jeffreys prior Beta(1/2, 1/2).
+    f_t avg_cost   = std::max<f_t>(heuristic_total_cost_[k] / heuristic_total_runs_[k], 1);
+    f_t alpha      = 0.5 + reward_sum_on_success_[k];
+    f_t beta       = 0.5 + reward_sum_on_failure_[k];
     f_t log_reward = rng.log_beta(alpha, beta);
-    f_t score      = log_reward + std::log(cost_rate);
+    f_t score      = log_reward - std::log(avg_cost);
 
     if (score > best_score) {
       best_score     = score;
@@ -319,8 +321,6 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
   for (i_t k = 0; k < reward_sum_on_success_.size(); ++k) {
     reward_sum_on_success_[k] *= decay;
     reward_sum_on_failure_[k] *= decay;
-    heuristic_cost_[k] *= decay;
-    heuristic_num_calls_[k] *= decay;
   }
 
   i_t k          = static_cast<i_t>(worker->search_strategy.load(std::memory_order_relaxed));
@@ -332,8 +332,8 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
   f_t reward = reward_sol + reward_gap + reward_tree;
   reward_sum_on_success_[k] += reward;
   reward_sum_on_failure_[k] += 1 - reward;
-  heuristic_cost_[k] += result.cost;
-  heuristic_num_calls_[k] += 1;
+  heuristic_total_cost_[k] += result.cost;
+  heuristic_total_runs_[k] += 1;
 
   DEBUG_CONTROLLER(
     "{}: heuristic={}, reward_sol={:.4g}, reward_gap={:.4g}, reward_tree={:.4g}, reward={:.4g}, "
@@ -360,8 +360,8 @@ void heuristic_manager_t<i_t, f_t>::update_stats(
       i,
       reward_sum_on_success_[i],
       reward_sum_on_failure_[i],
-      heuristic_cost_[i],
-      heuristic_num_calls_[i]);
+      heuristic_total_cost_[i],
+      heuristic_total_runs_[i]);
   }
 #endif
 }
