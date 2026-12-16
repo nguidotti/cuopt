@@ -1212,6 +1212,8 @@ struct deterministic_diving_policy_t
   {
   }
 
+  void update_pseudo_costs(mip_node_t<i_t, f_t>*, f_t) override { /* no-op */ }
+
   void handle_integer_solution(mip_node_t<i_t, f_t>* node,
                                f_t obj,
                                const std::vector<f_t>& x) override

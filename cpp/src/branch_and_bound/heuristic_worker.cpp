@@ -38,8 +38,6 @@ node_status_t heuristic_worker_t<i_t, f_t>::classify_node(
     fractional_variables(settings, this->leaf_solution.x, this->var_types, fractional);
   leaf_obj = simplex::compute_objective(this->leaf_problem, this->leaf_solution.x);
 
-  // The pseudocost update reads the lower bound inherited from the parent, so it must come first.
-  this->pseudo_costs.update_pseudo_costs(node_ptr, leaf_obj);
   node_ptr->lower_bound = leaf_obj;
   snap_to_lattice(this->leaf_problem, settings, node_ptr, leaf_obj);
 
